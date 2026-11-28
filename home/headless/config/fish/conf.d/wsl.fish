@@ -1,4 +1,4 @@
-if type -q wsl.exe
+if type -q wsl.exe; or string match -qr 'MINGW|MSYS|CYGWIN' (uname -s)
     alias wslview="explorer.exe"
     alias explorer="explorer.exe"
     alias wsl="wsl.exe"
@@ -20,7 +20,11 @@ if type -q wsl.exe
     alias wt="wt.exe"
     alias control="control.exe"
     export BROWSER=wslview
-    set -gx DISTRO wsl
+    if string match -qr 'MINGW|MSYS|CYGWIN' (uname -s)
+        set -gx DISTRO msys2
+    else
+        set -gx DISTRO wsl
+    end
 
     function killall
         /mnt/c/Windows/System32/taskkill.exe /F /IM "$argv[1].exe"
