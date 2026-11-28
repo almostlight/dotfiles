@@ -31,13 +31,13 @@ run_as_root() {
 
 if command -v apt-get >/dev/null 2>&1; then
 	run_as_root apt-get update
-	run_as_root apt-get install -y git openssh-server fish wget
+	run_as_root apt-get install -y git openssh-server fish wget vim
 	ssh_service=ssh
 elif command -v dnf >/dev/null 2>&1; then
-	run_as_root dnf install -y git openssh-server fish wget
+	run_as_root dnf install -y git openssh-server fish wget vim
 	ssh_service=sshd
 elif command -v pacman >/dev/null 2>&1; then
-	run_as_root pacman -Syu --noconfirm git openssh fish wget
+	run_as_root pacman -Syu --noconfirm git openssh fish wget vim
 	ssh_service=sshd
 else
 	printf 'Error: supported package manager not found (apt-get, dnf, or pacman).\n' >&2
