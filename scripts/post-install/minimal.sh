@@ -46,7 +46,9 @@ fi
 
 if [[ $msys2 -eq 1 ]]; then
 	# MSYS2 has no service manager; generate host keys and start sshd directly.
-	run_as_root ssh-keygen -A
+	if ! run_as_root ssh-keygen -A 2>/dev/null; then
+		printf 'Warning: ssh-keygen -A failed; run "pacman -Syu", restart the terminal, then "ssh-keygen -A".\n' >&2
+	fi
 	if ! run_as_root sshd 2>/dev/null; then
 		printf 'Warning: could not start sshd on MSYS2; run "ssh-keygen -A && sshd" manually.\n' >&2
 	fi
