@@ -37,7 +37,7 @@ elif command -v dnf >/dev/null 2>&1; then
 	run_as_root dnf install -y git openssh-server fish wget
 	ssh_service=sshd
 elif command -v pacman >/dev/null 2>&1; then
-	run_as_root pacman -Sy --noconfirm git openssh fish wget
+	run_as_root pacman -Syu --noconfirm git openssh fish wget
 	ssh_service=sshd
 else
 	printf 'Error: supported package manager not found (apt-get, dnf, or pacman).\n' >&2
@@ -101,24 +101,41 @@ mkdir -p "$HOME/.ssh"
 chmod 700 "$HOME/.ssh"
 key_path="$HOME/.ssh/id_ed25519"
 if [[ ! -f "$key_path" ]]; then
-	ssh-keygen -t ed25519 -f "$key_path" -N ""
+	# ssh-keygen can fail to even start (e.g. a missing DLL after a partial
+	# MSYS2 upgrade); warn instead of letting set -e kill the script.
+	keygen_rc=0
+	ssh-keygen -t ed25519 -f "$key_path" -N "" || keygen_rc=$?
+	if [[ $keygen_rc -ne 0 ]]; then
+		printf 'Warning: ssh-keygen failed with status %d; run "pacman -Syu", restart the terminal, then re-run this script.\n' "$keygen_rc" >&2
+	fi
 fi
-if [[ ! -f "$key_path.pub" ]]; then
-	ssh-keygen -y -f "$key_path" > "$key_path.pub"
+if [[ -f "$key_path" && ! -f "$key_path.pub" ]]; then
+	if ! ssh-keygen -y -f "$key_path" > "$key_path.pub"; then
+		rm -f "$key_path.pub"
+		printf 'Warning: could not derive the public key from %s.\n' "$key_path" >&2
+	fi
 fi
-chmod 600 "$key_path"
-chmod 644 "$key_path.pub"
+if [[ -f "$key_path" ]]; then
+	chmod 600 "$key_path"
+fi
+if [[ -f "$key_path.pub" ]]; then
+	chmod 644 "$key_path.pub"
+fi
 
-printf '\nYour SSH public key (copy it to GitHub):\n'
-cat "$key_path.pub"
-printf '\nYour GitHub SSH label:\n'
-printf '%s@%s\n' "$(whoami)" "$(hostname)"
-printf '\nAdd both values at https://github.com/settings/ssh/new.\n'
+if [[ -f "$key_path.pub" ]]; then
+	printf '\nYour SSH public key (copy it to GitHub):\n'
+	cat "$key_path.pub"
+	printf '\nYour GitHub SSH label:\n'
+	printf '%s@%s\n' "$(whoami)" "$(hostname)"
+	printf '\nAdd both values at https://github.com/settings/ssh/new.\n'
 
-printf '\nTesting GitHub SSH access:\n'
-ssh_status=0
-ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new git@github.com || ssh_status=$?
-if [[ $ssh_status -ne 0 && $ssh_status -ne 1 ]]; then
-	printf 'GitHub SSH test failed with status %d.\n' "$ssh_status" >&2
-	exit "$ssh_status"
+	printf '\nTesting GitHub SSH access:\n'
+	ssh_status=0
+	ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new git@github.com || ssh_status=$?
+	if [[ $ssh_status -ne 0 && $ssh_status -ne 1 ]]; then
+		printf 'GitHub SSH test failed with status %d.\n' "$ssh_status" >&2
+		exit "$ssh_status"
+	fi
+else
+	printf 'Warning: no SSH public key available; skipping the GitHub SSH test.\n' >&2
 fi
