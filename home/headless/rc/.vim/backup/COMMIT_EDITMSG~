@@ -1,0 +1,17 @@
+Revert "Poprawia logowanie w deploy.sh i nginx-snippet.conf, aby rejestrować tylko odpowiedzi 200 oraz dodaje możliwość seeda logu."
+
+This reverts commit 17d5508922b6d45612272ca7f19722784aec2897.
+
+# Please enter the commit message for your changes. Lines starting
+# with '#' will be ignored, and an empty message aborts the commit.
+#
+# On branch main
+# Your branch is ahead of 'origin/main' by 1 commit.
+#   (use "git push" to publish your local commits)
+#
+# Revert currently in progress.
+#
+# Changes to be committed:
+#	modified:   kiedy-ostatnio/deploy.sh
+#	modified:   kiedy-ostatnio/nginx-snippet.conf
+#

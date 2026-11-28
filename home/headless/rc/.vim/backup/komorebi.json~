@@ -44,16 +44,20 @@
   "blacklist": [],
 
 "manage_rules": [
+  { "kind": "Class", "id": "SunAwtFrame" },
+  { "kind": "Class", "id": "OpusApp" },
+  { "kind": "Class", "id": "XLMAIN" },
   { "kind": "Exe", "id": "MATLAB.exe" }
 ],
 "float_rules": [
-  { "kind": "Class", "id": "SunAwtFrame" },
   { "kind": "Class", "id": "ApplicationFrameWindow" },
   { "kind": "Class", "id": "AutoHotkeyGUI" },
   { "kind": "Class", "id": "AutoHotkey" },
   { "kind": "Exe", "id": "SnippingTool.exe" },
   { "kind": "Exe", "id": "AutoHotkeyUX.exe" },
   { "kind": "Exe", "id": "Spotify.exe" },
+  { "kind": "Exe", "id": "YourPhoneAppProxyHost.exe" },
+  { "kind": "Exe", "id": "SLDWORKS.exe" },
   { "kind": "Exe", "id": "NordVPN.exe" },
   { "kind": "Exe", "id": "EdgeBlock_x64.exe" },
   { "kind": "Exe", "id": "Photos.exe" },
