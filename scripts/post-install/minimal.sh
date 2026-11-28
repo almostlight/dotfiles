@@ -7,7 +7,15 @@ readonly current_user="$(id -un)"
 readonly config_path="${HOME}/.config/fish/config.fish"
 readonly fastfetch_config_path="${HOME}/.config/fastfetch/config.jsonc"
 
-if [[ $EUID -eq 0 ]]; then
+msys2=0
+case "$(uname -s)" in
+	MINGW*|MSYS*|CYGWIN*) msys2=1 ;;
+esac
+
+if [[ $msys2 -eq 1 ]]; then
+	# MSYS2 is single-user: the uid is never 0 and sudo is not available.
+	sudo_cmd=()
+elif [[ $EUID -eq 0 ]]; then
 	sudo_cmd=()
 else
 	if ! command -v sudo >/dev/null 2>&1; then
@@ -36,7 +44,13 @@ else
 	exit 1
 fi
 
-if command -v systemctl >/dev/null 2>&1; then
+if [[ $msys2 -eq 1 ]]; then
+	# MSYS2 has no service manager; generate host keys and start sshd directly.
+	run_as_root ssh-keygen -A
+	if ! run_as_root sshd 2>/dev/null; then
+		printf 'Warning: could not start sshd on MSYS2; run "ssh-keygen -A && sshd" manually.\n' >&2
+	fi
+elif command -v systemctl >/dev/null 2>&1; then
 	run_as_root systemctl enable --now "$ssh_service"
 elif command -v service >/dev/null 2>&1; then
 	run_as_root service "$ssh_service" start
@@ -49,8 +63,18 @@ fish_path=$(command -v fish)
 if ! grep -Fxq "$fish_path" /etc/shells 2>/dev/null; then
 	printf '%s\n' "$fish_path" | run_as_root tee -a /etc/shells >/dev/null
 fi
-if [[ "$(getent passwd "$current_user" | cut -d: -f7)" != "$fish_path" ]]; then
-	run_as_root chsh -s "$fish_path" "$current_user"
+current_shell=
+if command -v getent >/dev/null 2>&1; then
+	current_shell=$(getent passwd "$current_user" | cut -d: -f7)
+elif [[ -f /etc/passwd ]]; then
+	current_shell=$(awk -F: -v u="$current_user" '$1 == u { print $NF }' /etc/passwd)
+fi
+if [[ -n "$current_shell" && "$current_shell" != "$fish_path" ]]; then
+	if command -v chsh >/dev/null 2>&1; then
+		run_as_root chsh -s "$fish_path" "$current_user"
+	else
+		printf 'Note: chsh is unavailable on MSYS2; skipping the login shell change.\n'
+	fi
 fi
 
 mkdir -p "$(dirname "$config_path")"
