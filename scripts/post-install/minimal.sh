@@ -3,6 +3,8 @@ set -Eeuo pipefail
 
 readonly config_url="https://raw.githubusercontent.com/almostlight/dotfiles/main/home/headless/config/fish/config.fish"
 readonly fastfetch_config_url="https://raw.githubusercontent.com/almostlight/dotfiles/main/home/headless/config/fastfetch/config.jsonc"
+readonly confd_url_prefix="https://raw.githubusercontent.com/almostlight/dotfiles/main/home/headless/config/fish/conf.d"
+readonly confd_api_url="https://api.github.com/repos/almostlight/dotfiles/contents/home/headless/config/fish/conf.d?ref=main"
 readonly current_user="$(id -un)"
 readonly config_path="${HOME}/.config/fish/config.fish"
 readonly fastfetch_config_path="${HOME}/.config/fastfetch/config.jsonc"
@@ -82,10 +84,31 @@ fi
 mkdir -p "$(dirname "$config_path")"
 config_tmp=$(mktemp)
 fastfetch_config_tmp=
-trap 'rm -f "$config_tmp" "$fastfetch_config_tmp"' EXIT
+confd_tmp=
+trap 'rm -f "$config_tmp" "$fastfetch_config_tmp" "$confd_tmp"' EXIT
 wget --no-verbose --output-document="$config_tmp" "$config_url"
 if [[ ! -e "$config_path" ]] || ! cmp -s "$config_tmp" "$config_path"; then
 	mv "$config_tmp" "$config_path"
+fi
+
+# Deploy every fish snippet from conf.d, skipping editor backups (*~, *.swp, dotfiles).
+confd_dir="$(dirname "$config_path")/conf.d"
+mkdir -p "$confd_dir"
+if confd_json=$(wget -qO- "$confd_api_url"); then
+	mapfile -t confd_names < <(printf '%s\n' "$confd_json" | sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' | grep -E '\.fish$' | grep -vE '~$|\.swp$|^\.')
+	for confd_name in "${confd_names[@]}"; do
+		confd_tmp=$(mktemp)
+		wget --no-verbose --output-document="$confd_tmp" "$confd_url_prefix/$confd_name"
+		confd_target="$confd_dir/$confd_name"
+		if [[ ! -e "$confd_target" ]] || ! cmp -s "$confd_tmp" "$confd_target"; then
+			mv "$confd_tmp" "$confd_target"
+		else
+			rm -f "$confd_tmp"
+		fi
+		confd_tmp=
+	done
+else
+	printf 'Warning: could not list conf.d via the GitHub API; skipping fish snippets.\n' >&2
 fi
 
 if command -v fastfetch >/dev/null 2>&1; then
