@@ -26,7 +26,12 @@ if type -q wsl.exe; or string match -qr 'MINGW|MSYS|CYGWIN' (uname -s)
         set -gx DISTRO wsl
     end
 
-    function killall
+    function killall --description "Kill windows processes"
         /mnt/c/Windows/System32/taskkill.exe /F /IM "$argv[1].exe"
     end
+
+	function dig --description "Run nslookup query via 8.8.8.8"
+	    nslookup.exe $argv[1] 8.8.8.8
+	end
 end
+
