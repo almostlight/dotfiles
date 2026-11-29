@@ -39,7 +39,10 @@ elif command -v dnf >/dev/null 2>&1; then
 	run_as_root dnf install -y git openssh-server fish wget vim
 	ssh_service=sshd
 elif command -v pacman >/dev/null 2>&1; then
-	run_as_root pacman -Syu --noconfirm git openssh fish wget vim
+	# --needed: skip packages that are already installed (a plain -S would
+	# reinstall them every run); no -u: an installer must not upgrade the
+	# whole system (on MSYS2 that replaces runtime DLLs under running shells).
+	run_as_root pacman -Sy --noconfirm --needed git openssh fish wget vim
 	ssh_service=sshd
 else
 	printf 'Error: supported package manager not found (apt-get, dnf, or pacman).\n' >&2
