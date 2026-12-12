@@ -165,6 +165,91 @@ restore_latest_backup() {
     cp -a "$backup_dir/." "$HOME/"
 }
 
+deploy_windows_terminal_theme() {
+    local scheme_file="$theme_dir/navy-gold/windows-terminal.json"
+    local win_user settings tmp
+    win_user=$(cmd.exe /c 'echo %USERNAME%' 2>/dev/null | tr -d '\r' || true)
+    if [[ -z "$win_user" ]]; then
+        log_info "Not running under WSL — skipping Windows Terminal scheme"
+        return 0
+    fi
+    settings="/mnt/c/Users/$win_user/AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json"
+    if [[ ! -f "$settings" ]]; then
+        log_info "Windows Terminal settings.json not found — skipping"
+        return 0
+    fi
+    if ! command -v jq >/dev/null 2>&1; then
+        log_warn "jq not installed — skipping Windows Terminal scheme merge"
+        return 0
+    fi
+    cp -a "$settings" "$settings.bak.$today"
+    tmp=$(mktemp)
+    if jq --slurpfile pal "$scheme_file" \
+        '.schemes = (((.schemes // []) | map(select(((.name // "") | startswith("Navy Gold")) | not))) + $pal[0])' \
+        "$settings" > "$tmp" 2>/dev/null; then
+        mv "$tmp" "$settings"
+        log_success "Navy Gold scheme added to Windows Terminal (backup: $settings.bak.$today)"
+    else
+        rm -f "$tmp"
+        log_warn "settings.json is not plain JSON (comments?) — add the scheme manually from $scheme_file"
+    fi
+}
+
+install_vscode_theme() {
+    # VSCode's extension scanner does not reliably follow symlinks and, under
+    # Remote-WSL, reads ~/.vscode-server/extensions — not ~/.vscode/extensions.
+    # So install a real copy into every extensions dir that exists.
+    local src="$theme_dir/navy-gold/vscode-theme"
+    local installed=false
+    local target_dir target
+    for target_dir in "$HOME/.vscode-server/extensions" "$HOME/.vscode/extensions"; do
+        if [[ -d "$target_dir" ]]; then
+            target="$target_dir/almostlight.navy-gold-theme"
+            if [[ -e "$target" || -L "$target" ]]; then
+                rm -rf -- "$target"
+            fi
+            if cp -a "$src" "$target"; then
+                log_success "Navy Gold VSCode theme installed to $target"
+                installed=true
+            else
+                log_error "Failed to install Navy Gold theme to $target" >&2
+            fi
+        fi
+    done
+    if [[ "$installed" != true ]]; then
+        log_info "No VSCode extensions directory found — skipping VSCode theme"
+    fi
+}
+
+remove_vscode_theme() {
+    local target_dir target
+    for target_dir in "$HOME/.vscode-server/extensions" "$HOME/.vscode/extensions"; do
+        for target in "$target_dir/almostlight.navy-gold-theme" "$target_dir/navy-gold-theme"; do
+            if [[ -e "$target" || -L "$target" ]]; then
+                rm -rf -- "$target"
+                log_success "Navy Gold VSCode theme removed from $target"
+            fi
+        done
+    done
+}
+
+remove_windows_terminal_theme() {
+    local win_user settings tmp
+    win_user=$(cmd.exe /c 'echo %USERNAME%' 2>/dev/null | tr -d '\r' || true)
+    [[ -z "$win_user" ]] && return 0
+    settings="/mnt/c/Users/$win_user/AppData/Local/Packages/Microsoft.WindowsTerminal_8wekyb3d8bbwe/LocalState/settings.json"
+    [[ -f "$settings" ]] || return 0
+    command -v jq >/dev/null 2>&1 || return 0
+    tmp=$(mktemp)
+    if jq '(.schemes // []) |= map(select(((.name // "") | startswith("Navy Gold")) | not)) | if ((.schemes // []) | length) == 0 then del(.schemes) else . end' \
+        "$settings" > "$tmp" 2>/dev/null; then
+        mv "$tmp" "$settings"
+        log_success "Navy Gold scheme removed from Windows Terminal"
+    else
+        rm -f "$tmp"
+    fi
+}
+
 if [[ "${1:-}" == --uninstall ]]; then
     systemctl --user disable --now spotifyd.service espanso.service 2>/dev/null || true
     unlink_configs
@@ -173,6 +258,8 @@ if [[ "${1:-}" == --uninstall ]]; then
         unlink_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/look-and-feel" "$HOME/.local/share/plasma/look-and-feel"
         unlink_directory_contents "$theme_dir/gruvbox-plus-kde/color-scheme" "$HOME/.local/share/color-schemes"
         unlink_directory_contents "$theme_dir/gruvbox-plus-icon-pack" "$HOME/.local/share/icons"
+        remove_vscode_theme
+        remove_windows_terminal_theme
     fi
     sudo rm -f /usr/bin/spotifyd
     restore_latest_backup
@@ -203,6 +290,14 @@ if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
     link_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/look-and-feel/" "$HOME/.local/share/plasma/look-and-feel/"
     link_directory_contents "$theme_dir/gruvbox-plus-kde/color-scheme/" "$HOME/.local/share/color-schemes/"
     link_directory_contents "$theme_dir/gruvbox-plus-icon-pack/" "$HOME/.local/share/icons/"
+    # Navy Gold: VSCode extension (installed into every existing extensions dir,
+    # including ~/.vscode-server/extensions used by Remote-WSL)
+    if command -v code >/dev/null 2>&1 || command -v codium >/dev/null 2>&1 \
+        || [[ -d "$HOME/.vscode" ]] || [[ -d "$HOME/.vscode-server" ]]; then
+        install_vscode_theme
+    fi
+    # Navy Gold: Windows Terminal color scheme (WSL only)
+    deploy_windows_terminal_theme
 fi
 # System configuration
 if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
@@ -218,11 +313,19 @@ sudo cp "$script_dir/pol.traineddata" /usr/share/tesseract/tessdata/
 
 sudo systemctl daemon-reload
 if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-    sudo xhost +SI:localuser:root
+    if command -v xhost >/dev/null 2>&1; then
+        sudo xhost +SI:localuser:root
+    else
+        log_info "xhost not installed (Wayland-only setup?) — skipping"
+    fi
     systemctl --user daemon-reload
 fi
 log_info "Setup completed successfully"
 # logout to apply changes
 if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-    killall startplasma-wayland
+    if pgrep -x startplasma-wayland >/dev/null 2>&1; then
+        killall startplasma-wayland
+    else
+        log_info "startplasma-wayland not running — skipping logout"
+    fi
 fi
