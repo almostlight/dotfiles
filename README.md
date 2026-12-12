@@ -31,7 +31,8 @@ For a minimal headless setup, run:
 curl -sSL https://raw.githubusercontent.com/almostlight/dotfiles/main/scripts/post-install/minimal.sh | bash
 ```
 This installs Git, an SSH server, fish, and wget; configures fish for the
-current user; downloads the fish configuration; and prepares a GitHub SSH key.
+current user; downloads the fish and fastfetch configurations; and prepares a
+GitHub SSH key.
 #### 2. Manual
 Review the files under `home/` and `rc/` and adapt as you see fit. Run `./scripts/deploy.sh` to symlink configuration files into your home directory.
 

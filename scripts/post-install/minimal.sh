@@ -32,13 +32,16 @@ run_as_root() {
 }
 
 if command -v apt-get >/dev/null 2>&1; then
+	pm=apt-get
 	run_as_root apt-get update
 	run_as_root apt-get install -y git openssh-server fish wget vim
 	ssh_service=ssh
 elif command -v dnf >/dev/null 2>&1; then
+	pm=dnf
 	run_as_root dnf install -y git openssh-server fish wget vim
 	ssh_service=sshd
 elif command -v pacman >/dev/null 2>&1; then
+	pm=pacman
 	# --needed: skip packages that are already installed (a plain -S would
 	# reinstall them every run); no -u: an installer must not upgrade the
 	# whole system (on MSYS2 that replaces runtime DLLs under running shells).
@@ -48,6 +51,14 @@ else
 	printf 'Error: supported package manager not found (apt-get, dnf, or pacman).\n' >&2
 	exit 1
 fi
+
+# fastfetch is optional and missing from some distro releases, so install it
+# best-effort: an unavailable package must not abort the minimal setup.
+case "$pm" in
+	apt-get) run_as_root apt-get install -y fastfetch 2>/dev/null || printf 'Warning: fastfetch is not available via apt-get; skipping it.\n' >&2 ;;
+	dnf) run_as_root dnf install -y fastfetch 2>/dev/null || printf 'Warning: fastfetch is not available via dnf; skipping it.\n' >&2 ;;
+	pacman) run_as_root pacman -S --noconfirm --needed fastfetch 2>/dev/null || printf 'Warning: fastfetch is not available via pacman; skipping it.\n' >&2 ;;
+esac
 
 if [[ $msys2 -eq 1 ]]; then
 	# MSYS2 has no service manager; generate host keys and start sshd directly.
@@ -114,13 +125,13 @@ else
 	printf 'Warning: could not list conf.d via the GitHub API; skipping fish snippets.\n' >&2
 fi
 
-if command -v fastfetch >/dev/null 2>&1; then
-	mkdir -p "$(dirname "$fastfetch_config_path")"
-	fastfetch_config_tmp=$(mktemp)
-	wget --no-verbose --output-document="$fastfetch_config_tmp" "$fastfetch_config_url"
-	if [[ ! -e "$fastfetch_config_path" ]] || ! cmp -s "$fastfetch_config_tmp" "$fastfetch_config_path"; then
-		mv "$fastfetch_config_tmp" "$fastfetch_config_path"
-	fi
+# Deploy the fastfetch config even when the binary is not installed yet, so
+# it is already in place once fastfetch is available.
+mkdir -p "$(dirname "$fastfetch_config_path")"
+fastfetch_config_tmp=$(mktemp)
+wget --no-verbose --output-document="$fastfetch_config_tmp" "$fastfetch_config_url"
+if [[ ! -e "$fastfetch_config_path" ]] || ! cmp -s "$fastfetch_config_tmp" "$fastfetch_config_path"; then
+	mv "$fastfetch_config_tmp" "$fastfetch_config_path"
 fi
 
 mkdir -p "$HOME/.ssh"
