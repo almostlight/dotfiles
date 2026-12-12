@@ -47,3 +47,30 @@ set -gx PALETTE_LIGHT_BG_HIGHLIGHT \#E4E9F2
 set -gx PALETTE_LIGHT_FG          \#111F3C
 set -gx PALETTE_LIGHT_FG_MUTED    \#707272
 set -gx PALETTE_LIGHT_SELECTION   \#C9D4E8
+
+# Fish syntax/prompt colors — same mapping as the dark VSCode theme
+# (commands→steel, keywords→gold, strings→light gold, numbers→magenta,
+# booleans→orange, comments→gray, errors→red)
+set -gx fish_color_normal        \#F9F9F9
+set -gx fish_color_command       \#657694
+set -gx fish_color_keyword       \#DFAE24
+set -gx fish_color_string        \#FFCE5C
+set -gx fish_color_comment       \#8D8F8F
+set -gx fish_color_error         \#D06A5A
+set -gx fish_color_param         \#F9F9F9
+set -gx fish_color_option        \#E8934A
+set -gx fish_color_quote         \#FFCE5C
+set -gx fish_color_redirection   \#9B8AC4
+set -gx fish_color_end           \#DFAE24
+set -gx fish_color_escape        \#E8934A
+set -gx fish_color_operator      \#DFAE24
+set -gx fish_color_prompt        \#DFAE24
+set -gx fish_color_cwd           \#DFAE24
+set -gx fish_color_user          \#DFAE24
+set -gx fish_color_selection     --background=\#657694 \#F9F9F9
+set -gx fish_color_search_match  --background=\#141F38 \#FFCE5C
+set -gx fish_pager_color_prefix      \#DFAE24
+set -gx fish_pager_color_completion  \#F9F9F9
+set -gx fish_pager_color_description \#8D8F8F
+set -gx fish_pager_color_secondary   \#657694
+set -gx fish_pager_color_progress    \#FFCE5C

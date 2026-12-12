@@ -1,0 +1,38 @@
+# Colors (Navy Gold dark) — matches the VSCode dark theme
+
+# Default colors
+[colors.primary]
+background = '#080F1E'
+foreground = '#F9F9F9'
+
+# Cursor
+[colors.cursor]
+text   = '#080F1E'
+cursor = '#FFCE5C'
+
+# Selection
+[colors.selection]
+text     = '#F9F9F9'
+background = '#657694'
+
+# Normal colors
+[colors.normal]
+black   = '#100C04'
+red     = '#D06A5A'
+green   = '#7CB36A'
+yellow  = '#DFAE24'
+blue    = '#657694'
+magenta = '#C77DA6'
+cyan    = '#52A89E'
+white   = '#F9F9F9'
+
+# Bright colors
+[colors.bright]
+black   = '#8D8F8F'
+red     = '#E08070'
+green   = '#93C984'
+yellow  = '#FFCE5C'
+blue    = '#7E90AC'
+magenta = '#D49AC0'
+cyan    = '#6FC4B8'
+white   = '#FFFFFF'
