@@ -1,6 +1,3 @@
-[submodule "themes/gruvbox-plus-kde"]
-	path = themes/gruvbox-plus-kde
-	url = https://github.com/SylEleuth/gruvbox-plus-kde.git
-[submodule "themes/gruvbox-plus-icon-pack"]
-	path = themes/gruvbox-plus-icon-pack
-	url = https://github.com/SylEleuth/gruvbox-plus-icon-pack.git
+[submodule "themes"]
+	path = themes
+	url = git@github.com:almostlight/themes.git
