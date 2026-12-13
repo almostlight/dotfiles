@@ -974,7 +974,7 @@ function Get-SetupRepository {
     #>
     [CmdletBinding()]
     param ()
-    $RepoDir = Join-Path $Script:BasePath '.config\.almostlight-windows-setup'
+    $RepoDir = Join-Path $Script:BasePath '.config\dotfiles_by_almostlight'
 
     if (-not (Test-Path $RepoDir)) {
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
@@ -1014,6 +1014,7 @@ function Copy-HomeConfigFiles {
         'komorebi.json' = 'komorebi.json'
         'komorebi.bar.json' = 'komorebi.bar.json'
         'komorebi.bar.1.json' = 'komorebi.bar.1.json'
+        '.wslconfig' = '.wslconfig'
         '.config\whkdrc' = '.config\whkdrc'
         'scripts\autohotkey\loop_accept.ahk' = 'scripts\autohotkey\loop_accept.ahk'
         'scripts\autohotkey\master.ahk' = 'scripts\autohotkey\master.ahk'

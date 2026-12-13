@@ -30,7 +30,7 @@ Checkpoint-Computer -Description "Before Windows setup" -RestorePointType "MODIF
 ### 1. Manual
 
 Git and administrator rights are required: the setup self-elevates through UAC
-and clones this repository into `%USERPROFILE%\.config\.almostlight-windows-setup`
+and clones this repository into `%USERPROFILE%\.config\dotfiles_by_almostlight`
 for the home configuration and the `themes` submodule. No SSH keys are needed;
 both clones use HTTPS.
 
@@ -125,12 +125,14 @@ Phases run in order:
 ### Home configuration and startup
 
 - This repository is cloned with Git (depth 1) to
-  `%USERPROFILE%\.config\.almostlight-windows-setup` when it is missing, and
+  `%USERPROFILE%\.config\dotfiles_by_almostlight` when it is missing, and
   provides both the home configuration and the theme submodule.
-- `komorebi.json`, `komorebi.bar.json`, `komorebi.bar.1.json`,
+- `komorebi.json`, `komorebi.bar.json`, `komorebi.bar.1.json`, `.wslconfig`,
   `.config\whkdrc`, the AutoHotkey scripts, and `workspace-apps.json` are
   symlinked from `scripts\post-install\windows\home` in that clone into
   `%USERPROFILE%`. Missing sources are logged as warnings and skipped.
+  `.wslconfig` is read by WSL at startup, so a changed value needs
+  `wsl --shutdown` before it takes effect.
 - `scripts\windows-startup.ps1` is copied instead of linked: the copy staged by
   the elevated relaunch takes precedence over the repository copy, so local
   edits win.
@@ -251,7 +253,7 @@ Theme updates arrive with a new submodule commit. To pull them into an existing
 machine:
 
 ```powershell
-git -C "$env:USERPROFILE\.config\.almostlight-windows-setup" pull
+git -C "$env:USERPROFILE\.config\dotfiles_by_almostlight" pull
 .\windows_setup.ps1
 ```
 
@@ -306,7 +308,7 @@ Failed steps set the same exit code without aborting the rest of the run.
 - **AppX packages** — consumer apps removed, all users.
 - **Symbolic links** — komorebi and AutoHotkey config, `.vimrc`, vim color
   schemes, wallpapers, VS Code theme extensions.
-- **Clone** — `%USERPROFILE%\.config\.almostlight-windows-setup` holds the
+- **Clone** — `%USERPROFILE%\.config\dotfiles_by_almostlight` holds the
   dotfiles clone and its `themes` submodule. It is kept after the run, so later
   runs reuse it instead of cloning again.
 - **Temporary files** — only the script's private `%TEMP%\WindowsSetup-<pid>`
