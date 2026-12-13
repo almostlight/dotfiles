@@ -1,0 +1,176 @@
+param(
+    [switch]$BarWatchdog
+)
+
+$ErrorActionPreference = "Stop"
+
+$BasePath = [Environment]::GetFolderPath("UserProfile")
+$ProgramFiles = ${env:ProgramFiles}
+
+$komorebic = Join-Path $ProgramFiles "komorebi\bin\komorebic.exe"
+$autoHotkey = Join-Path $ProgramFiles "AutoHotkey\v2\AutoHotkey.exe"
+$powerToys = Join-Path $env:LOCALAPPDATA "PowerToys\PowerToys.exe"
+$processPriority = [Diagnostics.ProcessPriorityClass]::High
+
+function Test-DisplayDuplication {
+    # In duplicate (mirrored) mode every screen reports the same bounds
+    Add-Type -AssemblyName System.Windows.Forms
+    $Screens = [System.Windows.Forms.Screen]::AllScreens
+    if ($Screens.Count -lt 2) { return $false }
+    $DistinctBounds = @($Screens | ForEach-Object { "$($_.Bounds.X),$($_.Bounds.Y),$($_.Bounds.Width),$($_.Bounds.Height)" } | Select-Object -Unique)
+    return $DistinctBounds.Count -eq 1
+}
+
+if ($BarWatchdog) {
+    $bar = Join-Path $ProgramFiles "komorebi\bin\komorebi-bar.exe"
+    $barConfigs = @(
+        (Join-Path $BasePath "komorebi.bar.json"),
+        (Join-Path $BasePath "komorebi.bar.1.json")
+    )
+    $mutex = New-Object Threading.Mutex($false, "WindowsSetup.KomorebiBarWatchdog")
+    $ownsMutex = $false
+
+    try {
+        try {
+            $ownsMutex = $mutex.WaitOne(0)
+        } catch [Threading.AbandonedMutexException] {
+            $ownsMutex = $true
+        }
+
+        if (-not $ownsMutex) {
+            return
+        }
+
+        while ($true) {
+            if (-not (Get-Process -Name "komorebi" -ErrorAction SilentlyContinue)) {
+                try {
+                    Start-Process $komorebic `
+                        -ArgumentList @("start", "--whkd") `
+                        -WorkingDirectory $BasePath `
+                        -WindowStyle Hidden `
+                        -ErrorAction Stop
+                } catch {
+                    Write-Error "Could not start komorebi: $($_.Exception.Message)"
+                }
+            }
+
+            $barProcesses = @(Get-Process -Name "komorebi-bar" -ErrorAction SilentlyContinue)
+            # On duplicated displays a second bar would stack on top of the first
+            $desiredBarCount = if (Test-DisplayDuplication) { 1 } else { $barConfigs.Count }
+            for ($index = 0; $index -lt $desiredBarCount; $index++) {
+                if ($barProcesses.Count -le $index) {
+                    $barConfig = $barConfigs[$index]
+                    if (-not (Test-Path $barConfig -PathType Leaf)) {
+                        Write-Error "Komorebi bar configuration was not found: $barConfig"
+                        continue
+                    }
+
+                try {
+                    Start-Process $bar `
+                        -ArgumentList @("--config", $barConfig) `
+                        -WorkingDirectory $BasePath `
+                        -WindowStyle Hidden `
+                        -ErrorAction Stop
+                } catch {
+                    Write-Error "Could not start komorebi-bar for monitor $index`: $($_.Exception.Message)"
+                }
+                }
+            }
+
+            if ($barProcesses.Count -gt $desiredBarCount) {
+                foreach ($extra in ($barProcesses | Select-Object -Skip $desiredBarCount)) {
+                    try {
+                        Stop-Process -Id $extra.Id -Force -ErrorAction Stop
+                        Write-Warning "Stopped extra komorebi-bar (PID $($extra.Id)); displays are duplicated"
+                    } catch {
+                        Write-Error "Could not stop extra komorebi-bar PID $($extra.Id): $($_.Exception.Message)"
+                    }
+                }
+            }
+
+            foreach ($process in (Get-Process -Name @("komorebi", "whkd") -ErrorAction SilentlyContinue)) {
+                try {
+                    $process.PriorityClass = $processPriority
+                } catch {
+                    Write-Error "Could not set priority for $($process.ProcessName): $($_.Exception.Message)"
+                }
+            }
+
+            Start-Sleep -Seconds 2
+        }
+    } finally {
+        if ($ownsMutex) {
+            $mutex.ReleaseMutex()
+        }
+        $mutex.Dispose()
+    }
+    return
+}
+
+function Set-StartupProcessPriority {
+    param(
+        [string[]]$Names
+    )
+
+    foreach ($process in (Get-Process -Name $Names -ErrorAction SilentlyContinue)) {
+        $process.PriorityClass = $processPriority
+    }
+}
+
+Set-StartupProcessPriority @("komorebi", "whkd")
+
+$powerToysProcesses = Get-Process -Name "PowerToys" -ErrorAction SilentlyContinue
+if (-not $powerToysProcesses) {
+    if (-not (Test-Path $powerToys -PathType Leaf)) {
+        Write-Error "PowerToys executable was not found: $powerToys"
+    } else {
+        Start-Process $powerToys `
+            -WorkingDirectory (Split-Path $powerToys) `
+            -WindowStyle Hidden `
+            -ErrorAction Stop
+    }
+}
+
+$masterScript = Join-Path $BasePath "scripts\autohotkey\master.ahk"
+$masterScriptRunning = Get-CimInstance Win32_Process -Filter "Name LIKE 'AutoHotkey%'" |
+    Where-Object { $_.CommandLine -and $_.CommandLine -like "*$masterScript*" }
+if (-not $masterScriptRunning) {
+    if (-not (Test-Path $autoHotkey -PathType Leaf)) {
+        throw "AutoHotkey executable was not found: $autoHotkey"
+    }
+    if (-not (Test-Path $masterScript -PathType Leaf)) {
+        throw "AutoHotkey script was not found: $masterScript"
+    }
+
+    Start-Process $autoHotkey `
+        -ArgumentList $masterScript `
+        -WorkingDirectory (Split-Path $masterScript) `
+        -WindowStyle Hidden `
+        -ErrorAction Stop
+    Start-Sleep -Milliseconds 500
+    $masterScriptRunning = Get-CimInstance Win32_Process -Filter "Name LIKE 'AutoHotkey%'" |
+        Where-Object { $_.CommandLine -and $_.CommandLine -like "*$masterScript*" }
+    if (-not $masterScriptRunning) {
+        throw "AutoHotkey did not start from $masterScript"
+    }
+}
+
+Set-StartupProcessPriority "AutoHotkey*"
+
+# Open the programs listed in workspace-apps.json in their komorebi workspaces.
+# Detached so logon is not blocked while komorebi and the apps come up.
+$workspaceAppsConfig = Join-Path $BasePath "workspace-apps.json"
+$workspaceAppsScript = Join-Path $BasePath "scripts\open-workspace-apps.ps1"
+if ((Test-Path $workspaceAppsConfig -PathType Leaf) -and (Test-Path $workspaceAppsScript -PathType Leaf)) {
+    try {
+        $systemPowerShell = Join-Path $Env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+        Start-Process $systemPowerShell `
+            -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-WindowStyle", "Hidden", "-File", "`"$workspaceAppsScript`"", "-ConfigPath", "`"$workspaceAppsConfig`"") `
+            -WindowStyle Hidden `
+            -ErrorAction Stop
+    } catch {
+        Write-Error "Could not start the workspace app launcher: $($_.Exception.Message)"
+    }
+}
+
+# taskkill /f /im explorer.exe      # this is buggy    

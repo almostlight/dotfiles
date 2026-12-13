@@ -1,0 +1,27 @@
+{
+  "$comment": "Programs to open automatically, grouped by komorebi workspace name (must match a workspace name in komorebi.json). Each app entry: name (label), path (executable; environment variables like %LOCALAPPDATA% are expanded and PATH is searched), optional args, workingDirectory, processName (defaults to the exe file name without extension, used to detect already-running instances and to find the window), optional waitForWindow (default true). At logon, scripts/windows-startup.ps1 runs scripts/open-workspace-apps.ps1 when this file exists. Run it manually with -WhatIf to preview. Delete this file to disable auto-launch.",
+  "workspaces": [
+    {
+      "name": "🚀",
+      "apps": []
+    },
+    {
+      "name": "🛠",
+      "apps": []
+    },
+    {
+      "name": "🌐",
+      "apps": []
+    },
+    {
+      "name": "📄",
+      "apps": []
+    },
+    {
+      "name": "♬",
+      "apps": [
+        { "name": "Spotify", "path": "%LOCALAPPDATA%\\Spotify\\Spotify.exe", "processName": "Spotify" }
+      ]
+    }
+  ]
+}
