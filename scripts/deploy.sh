@@ -97,11 +97,12 @@ link_directory_contents() {
     
     for item in "$source_dir"/*; do
         [[ -e "$item" ]] || continue
-        
+
         local itemname
         itemname=$(basename "$item")
-            local target="$(realpath -m "$target_base")/$itemname"
-        
+        [[ "$itemname" == ".git" ]] && continue
+        local target="$(realpath -m "$target_base")/$itemname"
+
         link_item "$item" "$target"
     done
     # Restore original shopt settings if they existed
@@ -166,7 +167,8 @@ restore_latest_backup() {
 }
 
 deploy_windows_terminal_theme() {
-    local scheme_file="$theme_dir/navy-gold/windows-terminal.json"
+    local scheme_file="$theme_dir/navy-gold/windows-terminal-navy-gold.json"
+    [[ -f "$scheme_file" ]] || scheme_file="$theme_dir/navy-gold/windows-terminal.json"
     local win_user settings tmp
     win_user=$(cmd.exe /c 'echo %USERNAME%' 2>/dev/null | tr -d '\r' || true)
     if [[ -z "$win_user" ]]; then
@@ -199,7 +201,8 @@ install_vscode_theme() {
     # VSCode's extension scanner does not reliably follow symlinks and, under
     # Remote-WSL, reads ~/.vscode-server/extensions — not ~/.vscode/extensions.
     # So install a real copy into every extensions dir that exists.
-    local src="$theme_dir/navy-gold/vscode-theme"
+    local src="$theme_dir/navy-gold/vscode-navy-gold"
+    [[ -d "$src" ]] || src="$theme_dir/navy-gold/vscode-theme"
     local installed=false
     local target_dir target
     for target_dir in "$HOME/.vscode-server/extensions" "$HOME/.vscode/extensions"; do
@@ -256,6 +259,7 @@ if [[ "${1:-}" == --uninstall ]]; then
     if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
         unlink_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/desktoptheme" "$HOME/.local/share/plasma/desktoptheme"
         unlink_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/look-and-feel" "$HOME/.local/share/plasma/look-and-feel"
+        unlink_directory_contents "$theme_dir/gruvbox-plus-kde/color-schemes" "$HOME/.local/share/color-schemes"
         unlink_directory_contents "$theme_dir/gruvbox-plus-kde/color-scheme" "$HOME/.local/share/color-schemes"
         unlink_directory_contents "$theme_dir/gruvbox-plus-icon-pack" "$HOME/.local/share/icons"
         remove_vscode_theme
@@ -286,18 +290,45 @@ fi
 link_configs
 # Link themes
 if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-    link_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/desktoptheme/" "$HOME/.local/share/plasma/desktoptheme/"
-    link_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/look-and-feel/" "$HOME/.local/share/plasma/look-and-feel/"
-    link_directory_contents "$theme_dir/gruvbox-plus-kde/color-scheme/" "$HOME/.local/share/color-schemes/"
-    link_directory_contents "$theme_dir/gruvbox-plus-icon-pack/" "$HOME/.local/share/icons/"
+    # Check out the themes submodule's own nested submodules (gruvbox-plus-kde, gruvbox-plus-icon-pack)
+    git -C "$theme_dir" submodule update --init --recursive \
+        || log_warn "Could not init nested submodules in $theme_dir"
+    if [[ -d "$theme_dir/gruvbox-plus-kde/plasma/desktoptheme" ]]; then
+        link_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/desktoptheme/" "$HOME/.local/share/plasma/desktoptheme/"
+    fi
+    if [[ -d "$theme_dir/gruvbox-plus-kde/plasma/look-and-feel" ]]; then
+        link_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/look-and-feel/" "$HOME/.local/share/plasma/look-and-feel/"
+    fi
+    if [[ -d "$theme_dir/gruvbox-plus-kde/color-schemes" ]]; then
+        link_directory_contents "$theme_dir/gruvbox-plus-kde/color-schemes/" "$HOME/.local/share/color-schemes/"
+    elif [[ -d "$theme_dir/gruvbox-plus-kde/color-scheme" ]]; then
+        link_directory_contents "$theme_dir/gruvbox-plus-kde/color-scheme/" "$HOME/.local/share/color-schemes/"
+    fi
+    if [[ -d "$theme_dir/gruvbox-plus-icon-pack" ]]; then
+        link_directory_contents "$theme_dir/gruvbox-plus-icon-pack/" "$HOME/.local/share/icons/"
+    fi
+    # Default wallpaper / lockscreen background shipped in the themes repo
+    if [[ -e "$theme_dir/navy-gold/default.png" ]]; then
+        link_item "$theme_dir/navy-gold/default.png" "$HOME/.config/wallpaper"
+    elif [[ -e "$theme_dir/wallpaper" ]]; then
+        link_item "$theme_dir/wallpaper" "$HOME/.config/wallpaper"
+    fi
+    if [[ -e "$theme_dir/navy-gold/default_lock.png" ]]; then
+        link_item "$theme_dir/navy-gold/default_lock.png" "$HOME/.config/default_lock"
+    elif [[ -e "$theme_dir/default_lock" ]]; then
+        link_item "$theme_dir/default_lock" "$HOME/.config/default_lock"
+    fi
     # Navy Gold: VSCode extension (installed into every existing extensions dir,
     # including ~/.vscode-server/extensions used by Remote-WSL)
-    if command -v code >/dev/null 2>&1 || command -v codium >/dev/null 2>&1 \
-        || [[ -d "$HOME/.vscode" ]] || [[ -d "$HOME/.vscode-server" ]]; then
+    if [[ -d "$theme_dir/navy-gold/vscode-navy-gold" || -d "$theme_dir/navy-gold/vscode-theme" ]] \
+        && { command -v code >/dev/null 2>&1 || command -v codium >/dev/null 2>&1 \
+            || [[ -d "$HOME/.vscode" ]] || [[ -d "$HOME/.vscode-server" ]]; }; then
         install_vscode_theme
     fi
     # Navy Gold: Windows Terminal color scheme (WSL only)
-    deploy_windows_terminal_theme
+    if [[ -f "$theme_dir/navy-gold/windows-terminal-navy-gold.json" || -f "$theme_dir/navy-gold/windows-terminal.json" ]]; then
+        deploy_windows_terminal_theme
+    fi
 fi
 # System configuration
 if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
