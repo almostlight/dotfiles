@@ -138,8 +138,9 @@ Phases run in order:
   edits win.
 - `.vimrc` is symlinked to `%LOCALAPPDATA%\Microsoft VS Code\.vimrc`, and is
   downloaded from the dotfiles repository when it does not exist yet.
-- The home folder is pinned to Quick Access, and shortcuts to the local and
-  global Startup folders are created in `%USERPROFILE%\.config`.
+- The home folder and `%USERPROFILE%\.config` are pinned to Quick Access, and
+  shortcuts to the local and global Startup folders are created in
+  `%USERPROFILE%\.config`.
 - The legacy `01-startup.lnk` shortcut is removed from the global Startup folder.
 - Two logon tasks are registered:
   - `Graphical Environment Startup` runs `windows-startup.ps1` at logon, highest
@@ -181,6 +182,8 @@ restarted:
 - **Taskbar** — icons left-aligned and small, search box, Task View, and Copilot
   button hidden, End Task enabled.
 - **Classic context menu** — restores the Windows 10 style menu on Windows 11.
+- **Square corners** — `WindowCornerPreference=1` under
+  `HKCU:\Software\Microsoft\Windows\DWM` so windows are not rounded.
 - **Snap** — Snap Assist and window arrangement disabled.
 - **Accent colour** — `0xFF24AEDF`.
 - **Input indicator** — hidden via
@@ -281,6 +284,7 @@ A normal run verifies these before finishing, logging `PASS` or `FAIL` per check
 
 - The input method indicator is hidden.
 - The taskbar search, Task View, and Copilot values are 0.
+- Window corners are set to square.
 - The Polish keyboard layout is configured.
 - `scripts\windows-startup.ps1` is deployed.
 - The `Graphical Environment Startup` and `Komorebi Process Watchdog` tasks are
