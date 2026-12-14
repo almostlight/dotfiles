@@ -18,6 +18,7 @@ if type -q wsl.exe; or string match -qr 'MINGW|MSYS|CYGWIN' (uname -s)
     alias mspaint="mspaint.exe"
     alias taskmgr="taskmgr.exe"
     alias wt="wt.exe"
+    alias winget="winget.exe"
     alias control="control.exe"
     export BROWSER=wslview
     if string match -qr 'MINGW|MSYS|CYGWIN' (uname -s)
