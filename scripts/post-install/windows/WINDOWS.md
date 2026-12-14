@@ -31,11 +31,12 @@ Checkpoint-Computer -Description "Before Windows setup" -RestorePointType "MODIF
 
 Git and administrator rights are required: the setup self-elevates through UAC
 and clones this repository into `%USERPROFILE%\.config\dotfiles_by_almostlight`
-for the home configuration and the `themes` submodule. No SSH keys are needed;
-both clones use HTTPS.
+for the home configuration and the `themes` submodule. Both clones use SSH
+(depth 1) and fall back to HTTPS when no GitHub SSH key is available, so keys
+are optional.
 
 ```powershell
-git clone https://github.com/almostlight/dotfiles.git
+git clone git@github.com:almostlight/dotfiles.git --depth 1
 cd dotfiles\scripts\post-install\windows
 .\windows_setup.ps1
 ```
@@ -124,9 +125,10 @@ Phases run in order:
 
 ### Home configuration and startup
 
-- This repository is cloned with Git (depth 1) to
+- This repository is cloned with Git over SSH (depth 1) to
   `%USERPROFILE%\.config\dotfiles_by_almostlight` when it is missing, and
-  provides both the home configuration and the theme submodule.
+  provides both the home configuration and the theme submodule. The clone
+  falls back to HTTPS when the SSH attempt fails.
 - `komorebi.json`, `komorebi.bar.json`, `komorebi.bar.1.json`, `.wslconfig`,
   `.config\whkdrc`, the AutoHotkey scripts, and `workspace-apps.json` are
   symlinked from `scripts\post-install\windows\home` in that clone into
@@ -235,9 +237,11 @@ enabled, so the VPN starts and reconnects at logon.
 
 Themes are deployed from the `themes` submodule of the clone, which is
 initialised when empty. `.gitmodules` registers that submodule over SSH, so the
-setup initialises it with the HTTPS URL for that one command and needs no SSH
-credentials. Assets are matched by file name anywhere under the submodule, so a
-new theme directory needs no script change:
+setup initialises it over SSH at depth 1 and retries that one command with the
+HTTPS URL when no SSH credentials are available. Once initialised, the submodule
+is moved to the newest commit of its remote, so the commit pinned by this
+repository is not what gets deployed. Assets are matched by file name anywhere
+under the submodule, so a new theme directory needs no script change:
 
 | Asset | Deployed to | Behaviour |
 | --- | --- | --- |

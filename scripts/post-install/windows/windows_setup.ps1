@@ -62,8 +62,9 @@ param (
 $ErrorActionPreference = 'Continue'
 
 $Script:RepoRawBase = 'https://raw.githubusercontent.com/almostlight/dotfiles/main'
-$Script:RepoCloneUrl = 'https://github.com/almostlight/dotfiles.git'
-# .gitmodules registers the themes submodule over SSH; initialise it over HTTPS
+$Script:RepoCloneUrl = 'git@github.com:almostlight/dotfiles.git'
+# HTTPS fallbacks for machines without GitHub SSH credentials
+$Script:RepoHttpsUrl = 'https://github.com/almostlight/dotfiles.git'
 $Script:ThemesSubmoduleUrl = 'https://github.com/almostlight/themes.git'
 # Directory holding this script inside the repository; also the home directory
 # and theme assets source used by the deployment steps
@@ -980,10 +981,15 @@ function Get-SetupRepository {
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
             throw 'Git is required to clone the dotfiles repository'
         }
-        Write-SetupLog -Msg 'Cloning repository with git'
+        Write-SetupLog -Msg 'Cloning repository with git over SSH'
         & git clone $Script:RepoCloneUrl $RepoDir --depth 1
         if ($LASTEXITCODE -ne 0) {
-            throw "Git clone failed with exit code $LASTEXITCODE"
+            Write-SetupLog -Msg 'SSH clone failed; retrying over HTTPS' -Type 'WARN'
+            Remove-Item -LiteralPath $RepoDir -Recurse -Force -ErrorAction SilentlyContinue
+            & git clone $Script:RepoHttpsUrl $RepoDir --depth 1
+            if ($LASTEXITCODE -ne 0) {
+                throw "Git clone failed with exit code $LASTEXITCODE"
+            }
         }
         Write-SetupLog -Msg "Repository cloned to $RepoDir"
     } else {
@@ -1052,6 +1058,46 @@ function Copy-HomeConfigFiles {
     }
 }
 
+function Update-ThemesSubmodule {
+    <#
+    .SYNOPSIS
+        Moves the themes submodule to the newest commit of its remote.
+    .DESCRIPTION
+        The checkout follows the commit pinned by this repository, which can be
+        older than the themes remote. When the submodule is a Git repository, the
+        newest commit of the remote default branch is fetched at depth 1 and
+        checked out detached, so theme assets come from the newest themes build.
+        A failed fetch or checkout is logged as a warning and leaves the pinned
+        checkout in place.
+    .PARAMETER ThemesDirectory
+        Path to the themes submodule checkout.
+    .EXAMPLE
+        Update-ThemesSubmodule -ThemesDirectory $ThemesDir
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$ThemesDirectory
+    )
+    if (-not (Test-Path (Join-Path $ThemesDirectory '.git'))) {
+        return
+    }
+    # stderr is left on the host stream: redirecting it produces error records
+    # that a caller running with $ErrorActionPreference = 'Stop' turns fatal
+    & git -C $ThemesDirectory fetch --depth 1 --quiet origin HEAD | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-SetupLog -Msg 'Could not fetch the newest themes commit; using the checked-out themes' -Type 'WARN'
+        return
+    }
+    & git -C $ThemesDirectory checkout --detach --quiet FETCH_HEAD | Out-Null
+    if ($LASTEXITCODE -ne 0) {
+        Write-SetupLog -Msg 'Could not check out the newest themes commit; using the checked-out themes' -Type 'WARN'
+        return
+    }
+    $ThemesCommit = & git -C $ThemesDirectory rev-parse --short HEAD
+    Write-SetupLog -Msg "Themes updated to $ThemesCommit"
+}
+
 function Get-ThemesDirectory {
     <#
     .SYNOPSIS
@@ -1059,10 +1105,11 @@ function Get-ThemesDirectory {
     .DESCRIPTION
         Theme assets live in the themes submodule (almostlight/themes). A shallow
         clone of this repository leaves the submodule empty, so it is initialised
-        on demand. The submodule URL from .gitmodules is overridden with the HTTPS
-        URL for that command, because .gitmodules registers it over SSH and the
-        checkout must not depend on SSH credentials. Returns $Null when the
-        submodule is absent, cannot be initialised, or holds no assets.
+        on demand over SSH with the URL from .gitmodules, falling back to the
+        HTTPS URL when no SSH credentials are available. The submodule is then
+        moved to the newest commit of its remote, so the pinned commit is not
+        what gets deployed. Returns $Null when the submodule is absent, cannot be
+        initialised, or holds no assets.
     .PARAMETER RepositoryPath
         Path to the root of the repository clone.
     .EXAMPLE
@@ -1076,6 +1123,7 @@ function Get-ThemesDirectory {
     $ThemesDir = Join-Path $RepositoryPath 'themes'
     if ((Test-Path $ThemesDir -PathType Container) -and
         (Get-ChildItem -LiteralPath $ThemesDir -Force -ErrorAction SilentlyContinue)) {
+        Update-ThemesSubmodule -ThemesDirectory $ThemesDir
         return $ThemesDir
     }
     if (-not (Test-Path (Join-Path $RepositoryPath '.gitmodules') -PathType Leaf)) {
@@ -1087,15 +1135,28 @@ function Get-ThemesDirectory {
         return $Null
     }
 
-    Write-SetupLog -Msg 'Initialising the themes submodule'
-    $SubmoduleOutput = & git -C $RepositoryPath `
-        -c "submodule.themes.url=$Script:ThemesSubmoduleUrl" `
-        submodule update --init -- themes 2>&1
-    if ($LASTEXITCODE -ne 0) {
-        throw "git submodule update for 'themes' failed with exit code $LASTEXITCODE`: $SubmoduleOutput"
-    }
-    if ($SubmoduleOutput) {
-        Write-SetupLog -Msg "Themes submodule: $SubmoduleOutput"
+    # Steps run with $ErrorActionPreference = 'Stop', where 2>&1 on a native
+    # command raises the stderr text as an error; keep Continue for the captures
+    $PreviousErrorActionPreference = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        Write-SetupLog -Msg 'Initialising the themes submodule'
+        $SubmoduleOutput = & git -C $RepositoryPath submodule update --init --depth 1 -- themes 2>&1
+        if ($LASTEXITCODE -ne 0) {
+            Write-SetupLog -Msg 'SSH submodule update failed; retrying over HTTPS' -Type 'WARN'
+            $SubmoduleOutput = & git -C $RepositoryPath `
+                -c "submodule.themes.url=$Script:ThemesSubmoduleUrl" `
+                submodule update --init --depth 1 -- themes 2>&1
+            if ($LASTEXITCODE -ne 0) {
+                throw "git submodule update for 'themes' failed with exit code $LASTEXITCODE`: $SubmoduleOutput"
+            }
+        }
+        if ($SubmoduleOutput) {
+            Write-SetupLog -Msg "Themes submodule: $SubmoduleOutput"
+        }
+        Update-ThemesSubmodule -ThemesDirectory $ThemesDir
+    } finally {
+        $ErrorActionPreference = $PreviousErrorActionPreference
     }
     if (-not (Get-ChildItem -LiteralPath $ThemesDir -Force -ErrorAction SilentlyContinue)) {
         Write-SetupLog -Msg 'The themes submodule is empty, skipping theme deployment' -Type 'WARN'

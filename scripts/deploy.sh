@@ -290,6 +290,16 @@ fi
 link_configs
 # Link themes
 if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
+    # Update the themes submodule to the newest commit of its remote; the checkout
+    # otherwise stays on the commit pinned by this repository
+    if [[ -e "$theme_dir/.git" ]]; then
+        if git -C "$theme_dir" fetch --depth 1 origin HEAD >/dev/null 2>&1 \
+            && git -C "$theme_dir" checkout --detach FETCH_HEAD >/dev/null 2>&1; then
+            log_info "Themes updated to $(git -C "$theme_dir" rev-parse --short HEAD)"
+        else
+            log_warn "Could not update $theme_dir to its newest commit; using the pinned one"
+        fi
+    fi
     # Check out the themes submodule's own nested submodules (gruvbox-plus-kde, gruvbox-plus-icon-pack)
     git -C "$theme_dir" submodule update --init --recursive \
         || log_warn "Could not init nested submodules in $theme_dir"

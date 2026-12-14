@@ -10,6 +10,9 @@ dnf_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fira-co
 current_user=$(id -un)
 git_dir="$HOME/github"
 target_path="$git_dir/dotfiles_by_almostlight"
+repo_ssh_url="git@github.com:almostlight/dotfiles.git"
+repo_https_url="https://github.com/almostlight/dotfiles.git"
+themes_https_url="https://github.com/almostlight/themes.git"
 state_dir="$HOME/.local/state/dotfiles-by-almostlight"
 shell_state_file="$state_dir/login-shells"
 package_state_file="$state_dir/installed-packages"
@@ -242,12 +245,19 @@ else
 		exit 1
 	fi
 	echo "Cloning dotfiles repository..."
-	git clone https://github.com/almostlight/dotfiles.git "$target_path" --depth 1
+	if ! git clone "$repo_ssh_url" "$target_path" --depth 1; then
+		printf 'SSH clone failed; retrying over HTTPS.\n' >&2
+		rm -rf "$target_path"
+		git clone "$repo_https_url" "$target_path" --depth 1
+	fi
 fi
 
 cd "$target_path"
 if [[ "$headless" == false ]]; then
-	git submodule update --init --recursive
+	if ! git submodule update --init --recursive --depth 1; then
+		printf 'SSH submodule clone failed; retrying over HTTPS.\n' >&2
+		git -c submodule.themes.url="$themes_https_url" submodule update --init --recursive --depth 1
+	fi
 fi
 
 export DOTFILES_HEADLESS="$headless"

@@ -17,6 +17,8 @@ Run:
 curl -sSL https://raw.githubusercontent.com/almostlight/dotfiles/main/scripts/post-install/full.sh | bash
 ```
 It will install necessary packages, clone the repository, and deploy the config.
+The repository is cloned over SSH (`git@github.com:almostlight/dotfiles.git`) at
+depth 1, falling back to HTTPS when no GitHub SSH key is available.
 The script asks whether the system is WSL/headless so graphical packages and
 desktop services can be skipped. Headless mode deploys only the base
 configuration; graphical mode deploys that same base plus the graphical
@@ -35,6 +37,9 @@ current user; downloads the fish and fastfetch configurations; and prepares a
 GitHub SSH key.
 #### 2. Manual
 Review the files under `home/` and `rc/` and adapt as you see fit. Run `./scripts/deploy.sh` to symlink configuration files into your home directory.
+The deploy script moves the `themes` submodule to the newest commit of its
+remote before linking theme assets, so the commit pinned here does not decide
+which themes get deployed.
 
 ## Contributing
 
