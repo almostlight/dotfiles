@@ -974,7 +974,7 @@ function Get-SetupRepository {
     #>
     [CmdletBinding()]
     param ()
-    $RepoDir = Join-Path $Script:BasePath '.config\.almostlight-windows-setup'
+    $RepoDir = Join-Path $Script:BasePath '.config\dotfiles_by_almostlight'
 
     if (-not (Test-Path $RepoDir)) {
         if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
@@ -1014,6 +1014,7 @@ function Copy-HomeConfigFiles {
         'komorebi.json' = 'komorebi.json'
         'komorebi.bar.json' = 'komorebi.bar.json'
         'komorebi.bar.1.json' = 'komorebi.bar.1.json'
+        '.wslconfig' = '.wslconfig'
         '.config\whkdrc' = '.config\whkdrc'
         'scripts\autohotkey\loop_accept.ahk' = 'scripts\autohotkey\loop_accept.ahk'
         'scripts\autohotkey\master.ahk' = 'scripts\autohotkey\master.ahk'
@@ -1607,16 +1608,43 @@ function Add-StartupFolderShortcuts {
     Write-SetupLog -Msg 'Created shortcuts to local and global startup folders in .config'
 }
 
+function Add-QuickAccessPin {
+    <#
+    .SYNOPSIS
+        Pins a folder to Explorer Quick Access.
+    .DESCRIPTION
+        Uses the shell 'pintohome' verb, which is how Explorer itself pins a
+        folder, so no jump list file has to be edited by hand. Pinning a folder
+        that is already pinned is a no-op.
+    .PARAMETER Path
+        Folder to pin.
+    .EXAMPLE
+        Add-QuickAccessPin -Path (Join-Path $Script:BasePath '.config')
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+    $ShellApplication = New-Object -ComObject Shell.Application
+    $Folder = $ShellApplication.Namespace($Path)
+    if (-not $Folder) {
+        throw "Could not access the folder to pin to Quick Access: $Path"
+    }
+    $Folder.Self.InvokeVerb('pintohome')
+    Write-SetupLog -Msg "Pinned $Path to Quick Access"
+}
+
 function Deploy-HomeConfiguration {
     <#
     .SYNOPSIS
-        Deploys home config, themes, wallpaper, startup tasks, and Quick Access pin.
+        Deploys home config, themes, wallpaper, startup tasks, and Quick Access pins.
     .DESCRIPTION
         Clones the dotfiles repository when missing, symlinks the home config
         files, deploys the theme assets from the themes submodule, sets
-        wallpapers, links .vimrc for VS Code, pins the home folder to Quick
-        Access, removes the legacy startup shortcut, and registers the logon
-        scheduled tasks.
+        wallpapers, links .vimrc for VS Code, pins the home folder and .config
+        to Quick Access, removes the legacy startup shortcut, and registers the
+        logon scheduled tasks.
     .EXAMPLE
         Deploy-HomeConfiguration
     #>
@@ -1646,13 +1674,8 @@ function Deploy-HomeConfiguration {
         throw "Startup script was not deployed: $StartupScript"
     }
 
-    $ShellApplication = New-Object -ComObject Shell.Application
-    $HomeFolder = $ShellApplication.Namespace($Script:BasePath)
-    if (-not $HomeFolder) {
-        throw "Could not access the user home folder: $($Script:BasePath)"
-    }
-    $HomeFolder.Self.InvokeVerb('pintohome')
-    Write-SetupLog -Msg 'Pinned the user home folder to Quick Access'
+    Add-QuickAccessPin -Path $Script:BasePath
+    Add-QuickAccessPin -Path (Join-Path $Script:BasePath '.config')
 
     $StartupFolder = Join-Path $Env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Startup'
     Remove-Item (Join-Path $StartupFolder '01-startup.lnk') -Force -ErrorAction SilentlyContinue
@@ -1729,6 +1752,9 @@ function Set-DesktopUiSettings {
     Set-RegistryValue -Path 'HKCU:\Control Panel\Desktop' -Name 'WindowArrangementActive' -Value 0 -Type DWord
     Set-RegistryValue -Path $AdvancedPath -Name 'EnableSnapAssist' -Value 0 -Type DWord
 
+    # Square window corners (0 = default, 1 = do not round, 2 = round, 3 = round small)
+    Set-RegistryValue -Path 'HKCU:\Software\Microsoft\Windows\DWM' -Name 'WindowCornerPreference' -Value 1 -Type DWord
+
     $AccentPath = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Accent'
     if (-not (Test-Path $AccentPath)) {
         New-Item $AccentPath -ErrorAction SilentlyContinue | Out-Null
@@ -1742,7 +1768,7 @@ function Set-DesktopUiSettings {
     }
     Set-RegistryValue -Path $InputMethodPath -Name 'ShowStatus' -Value 2 -Type DWord
 
-    Write-SetupLog -Msg 'Configured taskbar settings, hid optional taskbar controls and input indicator, enabled End Task, and restored the legacy context menu'
+    Write-SetupLog -Msg 'Configured taskbar settings, hid optional taskbar controls and input indicator, enabled End Task, restored the legacy context menu, and set square window corners'
 }
 
 function Clear-TaskbarPins {
@@ -2266,6 +2292,17 @@ function Invoke-FinalVerification {
                         ($Advanced.TaskbarSearchMode -eq 0) -and
                         ($Advanced.ShowTaskViewButton -eq 0) -and
                         ($Advanced.ShowCopilotButton -eq 0)
+                } catch {
+                    return $False
+                }
+            }
+        }
+        @{
+            Name = 'Square window corners'
+            Test = {
+                try {
+                    $Corners = Get-ItemPropertyValue 'HKCU:\Software\Microsoft\Windows\DWM' -Name 'WindowCornerPreference' -ErrorAction Stop
+                    return $Corners -eq 1
                 } catch {
                     return $False
                 }

@@ -30,7 +30,7 @@ Checkpoint-Computer -Description "Before Windows setup" -RestorePointType "MODIF
 ### 1. Manual
 
 Git and administrator rights are required: the setup self-elevates through UAC
-and clones this repository into `%USERPROFILE%\.config\.almostlight-windows-setup`
+and clones this repository into `%USERPROFILE%\.config\dotfiles_by_almostlight`
 for the home configuration and the `themes` submodule. No SSH keys are needed;
 both clones use HTTPS.
 
@@ -125,19 +125,22 @@ Phases run in order:
 ### Home configuration and startup
 
 - This repository is cloned with Git (depth 1) to
-  `%USERPROFILE%\.config\.almostlight-windows-setup` when it is missing, and
+  `%USERPROFILE%\.config\dotfiles_by_almostlight` when it is missing, and
   provides both the home configuration and the theme submodule.
-- `komorebi.json`, `komorebi.bar.json`, `komorebi.bar.1.json`,
+- `komorebi.json`, `komorebi.bar.json`, `komorebi.bar.1.json`, `.wslconfig`,
   `.config\whkdrc`, the AutoHotkey scripts, and `workspace-apps.json` are
   symlinked from `scripts\post-install\windows\home` in that clone into
   `%USERPROFILE%`. Missing sources are logged as warnings and skipped.
+  `.wslconfig` is read by WSL at startup, so a changed value needs
+  `wsl --shutdown` before it takes effect.
 - `scripts\windows-startup.ps1` is copied instead of linked: the copy staged by
   the elevated relaunch takes precedence over the repository copy, so local
   edits win.
 - `.vimrc` is symlinked to `%LOCALAPPDATA%\Microsoft VS Code\.vimrc`, and is
   downloaded from the dotfiles repository when it does not exist yet.
-- The home folder is pinned to Quick Access, and shortcuts to the local and
-  global Startup folders are created in `%USERPROFILE%\.config`.
+- The home folder and `%USERPROFILE%\.config` are pinned to Quick Access, and
+  shortcuts to the local and global Startup folders are created in
+  `%USERPROFILE%\.config`.
 - The legacy `01-startup.lnk` shortcut is removed from the global Startup folder.
 - Two logon tasks are registered:
   - `Graphical Environment Startup` runs `windows-startup.ps1` at logon, highest
@@ -179,6 +182,8 @@ restarted:
 - **Taskbar** — icons left-aligned and small, search box, Task View, and Copilot
   button hidden, End Task enabled.
 - **Classic context menu** — restores the Windows 10 style menu on Windows 11.
+- **Square corners** — `WindowCornerPreference=1` under
+  `HKCU:\Software\Microsoft\Windows\DWM` so windows are not rounded.
 - **Snap** — Snap Assist and window arrangement disabled.
 - **Accent colour** — `0xFF24AEDF`.
 - **Input indicator** — hidden via
@@ -251,7 +256,7 @@ Theme updates arrive with a new submodule commit. To pull them into an existing
 machine:
 
 ```powershell
-git -C "$env:USERPROFILE\.config\.almostlight-windows-setup" pull
+git -C "$env:USERPROFILE\.config\dotfiles_by_almostlight" pull
 .\windows_setup.ps1
 ```
 
@@ -279,6 +284,7 @@ A normal run verifies these before finishing, logging `PASS` or `FAIL` per check
 
 - The input method indicator is hidden.
 - The taskbar search, Task View, and Copilot values are 0.
+- Window corners are set to square.
 - The Polish keyboard layout is configured.
 - `scripts\windows-startup.ps1` is deployed.
 - The `Graphical Environment Startup` and `Komorebi Process Watchdog` tasks are
@@ -306,7 +312,7 @@ Failed steps set the same exit code without aborting the rest of the run.
 - **AppX packages** — consumer apps removed, all users.
 - **Symbolic links** — komorebi and AutoHotkey config, `.vimrc`, vim color
   schemes, wallpapers, VS Code theme extensions.
-- **Clone** — `%USERPROFILE%\.config\.almostlight-windows-setup` holds the
+- **Clone** — `%USERPROFILE%\.config\dotfiles_by_almostlight` holds the
   dotfiles clone and its `themes` submodule. It is kept after the run, so later
   runs reuse it instead of cloning again.
 - **Temporary files** — only the script's private `%TEMP%\WindowsSetup-<pid>`
