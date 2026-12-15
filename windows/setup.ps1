@@ -71,6 +71,9 @@ $Script:ThemesSubmoduleUrl = 'https://github.com/almostlight/themes.git'
 $Script:RepoWindowsSubdir = 'windows'
 $Script:ScriptUrl = "$Script:RepoRawBase/$Script:RepoWindowsSubdir/setup.ps1"
 $Script:PromptTimeoutSeconds = 5
+# Winget reports these when a portable or user-scope package is installed from
+# an elevated context; the install is then retried with the limited user token
+$Script:WingetElevationBlockedExitCodes = @(-1978335107, -1978335215)
 $Script:HadErrors = $False
 $Script:WhatIf = $WhatIf
 $Script:SetupRunId = Get-Date -Format 'yyyy-MM-dd_HH-mm-ss'
@@ -480,23 +483,27 @@ function Install-Fonts {
 function Invoke-WingetInstallWithKeepAlive {
     <#
     .SYNOPSIS
-        Runs a silent winget install, nudging stdin so it cannot stall.
+        Runs a silent winget install or upgrade, nudging stdin so it cannot stall.
     .DESCRIPTION
         Returns the winget process exit code.
     .PARAMETER Id
         Winget package ID, e.g. 'Git.Git'.
+    .PARAMETER Upgrade
+        Upgrade the installed package instead of installing it.
     .EXAMPLE
         $Code = Invoke-WingetInstallWithKeepAlive -Id 'Git.Git'
     #>
     [CmdletBinding()]
     param (
         [Parameter(Mandatory)]
-        [string]$Id
+        [string]$Id,
+        [switch]$Upgrade
     )
+    $WingetVerb = if ($Upgrade) { 'upgrade' } else { 'install' }
     $WingetPath = (Get-Command winget -ErrorAction Stop).Source
     $StartInfo = New-Object System.Diagnostics.ProcessStartInfo
     $StartInfo.FileName = $WingetPath
-    $StartInfo.Arguments = "install -e --id `"$Id`" --silent --accept-package-agreements --accept-source-agreements"
+    $StartInfo.Arguments = "$WingetVerb -e --id `"$Id`" --silent --accept-package-agreements --accept-source-agreements"
     $StartInfo.UseShellExecute = $False
     $StartInfo.RedirectStandardInput = $True
 
@@ -517,108 +524,258 @@ function Invoke-WingetInstallWithKeepAlive {
     }
 }
 
-function Get-UserInstalledPackageIds {
+function ConvertFrom-WingetListOutput {
     <#
     .SYNOPSIS
-        Lists installed winget package IDs from the non-elevated user context.
+        Parses winget list table output into a package ID to update map.
     .DESCRIPTION
-        Admin context does not see user-installed packages (e.g. Spotify), so
-        winget list is run via a hidden powershell.exe process. Returns a
-        hashtable keyed by package ID.
+        Column offsets are read from the table header, so IDs come from the Id
+        column instead of the first token of each line. Returns a hashtable
+        keyed by package ID whose value is the newer version offered in the
+        Available column, or an empty string when the package is up to date.
+    .PARAMETER Text
+        Raw winget list output.
     .EXAMPLE
-        $Ids = Get-UserInstalledPackageIds
+        $Packages = ConvertFrom-WingetListOutput -Text $Output
     #>
     [CmdletBinding()]
-    param ()
-    $InstalledPackageIds = @{}
-    $WingetPath = (Get-Command winget -ErrorAction Stop).Source
-    $PowershellPath = Join-Path $Env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-
-    $Command = $WingetPath + ' list --accept-source-agreements --disable-interactivity'
-    $Base64Command = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
-    $Arguments = '-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + $Base64Command
-
-    try {
-        $TempOutput = Join-Path $Env:TEMP "winget-list-user-$PID.txt"
-        $Process = Start-Process -FilePath $PowershellPath -ArgumentList $Arguments -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $TempOutput
-        if ($Process.ExitCode -eq 0 -and (Test-Path $TempOutput)) {
-            $Output = Get-Content $TempOutput -Raw
-            $Output -split '\r?\n' | ForEach-Object {
-                if ($_ -match '\b([^\s]+)\s') {
-                    $InstalledPackageIds[$Matches[1]] = $True
-                }
-            }
+    param (
+        [Parameter(Mandatory)]
+        [AllowEmptyString()]
+        [string]$Text
+    )
+    $Packages = @{}
+    $Lines = $Text -split '\r?\n'
+    $HeaderIndex = -1
+    $IdStart = 0
+    $VersionStart = 0
+    $AvailableStart = 0
+    $HeaderPattern = '^Name\s+(?<Id>Id)\s+(?<Version>Version)\s+(?<Available>Available)\s*$'
+    for ($Index = 0; $Index -lt $Lines.Count; $Index++) {
+        $Header = [regex]::Match($Lines[$Index], $HeaderPattern)
+        if ($Header.Success) {
+            $HeaderIndex = $Index
+            $IdStart = $Header.Groups['Id'].Index
+            $VersionStart = $Header.Groups['Version'].Index
+            $AvailableStart = $Header.Groups['Available'].Index
+            break
         }
-        Remove-Item $TempOutput -Force -ErrorAction SilentlyContinue
-    } catch {
-        Write-SetupLog -Msg ("Failed to get user installed packages: {0}" -f $_.Exception.Message) -Type 'WARN'
     }
-    return $InstalledPackageIds
+    if ($HeaderIndex -lt 0) {
+        Write-SetupLog -Msg 'Could not find the winget list column header, so no installed packages were read' -Type 'WARN'
+        return $Packages
+    }
+
+    for ($Index = $HeaderIndex + 1; $Index -lt $Lines.Count; $Index++) {
+        $Line = $Lines[$Index]
+        if (-not $Line.Trim()) { continue }
+        if ($Line.Trim() -match '^-+$') { continue }
+        if ($Line.Length -le $IdStart) { continue }
+        $Id = $Line.Substring($IdStart, [Math]::Min($VersionStart, $Line.Length) - $IdStart).Trim()
+        if (-not $Id) { continue }
+        $Available = if ($Line.Length -gt $AvailableStart) { $Line.Substring($AvailableStart).Trim() } else { '' }
+        $Packages[$Id] = $Available
+    }
+    return $Packages
 }
 
-function Install-SpotifyNonElevated {
+function Get-InstalledWingetPackages {
     <#
     .SYNOPSIS
-        Installs Spotify without admin privileges via a hidden user process.
+        Lists installed winget-source packages with their available update.
     .DESCRIPTION
-        Treats exit codes 0, 1, 43, and -1978335189 as success.
+        Admin context does not see user-installed packages (e.g. Spotify), so
+        winget list --source winget is run via a hidden powershell.exe process;
+        the current context is used when that returns nothing. Returns a
+        hashtable keyed by package ID whose value is the available newer
+        version, or an empty string when the package is up to date.
     .EXAMPLE
-        Install-SpotifyNonElevated
+        $Packages = Get-InstalledWingetPackages
     #>
     [CmdletBinding()]
     param ()
-    $Id = 'Spotify.Spotify'
-    Write-SetupLog -Msg "Installing $Id (without admin privileges)"
-
     $WingetPath = (Get-Command winget -ErrorAction Stop).Source
     $PowershellPath = Join-Path $Env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
-    $Command = $WingetPath + ' install -e --id ' + $Id + ' --silent --accept-package-agreements --accept-source-agreements'
+
+    $Command = $WingetPath + ' list --source winget --accept-source-agreements --disable-interactivity'
     $Base64Command = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
     $Arguments = '-NoProfile -ExecutionPolicy Bypass -EncodedCommand ' + $Base64Command
 
+    $Output = ''
+    $TempOutput = Join-Path $Env:TEMP "winget-list-user-$PID.txt"
     try {
-        $Process = Start-Process -FilePath $PowershellPath -ArgumentList $Arguments -Wait -PassThru -WindowStyle Hidden
-        # 0 = success; 1 = general success in some winget versions;
-        # 43 (0x2B) and -1978335189 (0x8A15002B) = no newer version available
-        if ($Process.ExitCode -ne 0 -and $Process.ExitCode -ne -1978335189 -and
-            $Process.ExitCode -ne 43 -and $Process.ExitCode -ne 1) {
-            Write-SetupLog -Msg "Non-elevated winget install failed for $Id with exit code $($Process.ExitCode)" -Type 'WARN'
+        $Process = Start-Process -FilePath $PowershellPath -ArgumentList $Arguments -Wait -PassThru -WindowStyle Hidden -RedirectStandardOutput $TempOutput
+        if ($Process.ExitCode -eq 0 -and (Test-Path $TempOutput)) {
+            $Output = [string](Get-Content $TempOutput -Raw)
         }
     } catch {
-        Write-SetupLog -Msg ("Failed to start non-elevated winget install for {0}: {1}" -f $Id, $_.Exception.Message) -Type 'WARN'
+        Write-SetupLog -Msg ("Failed to get user installed packages: {0}" -f $_.Exception.Message) -Type 'WARN'
+    } finally {
+        Remove-Item $TempOutput -Force -ErrorAction SilentlyContinue
+    }
+
+    $Packages = ConvertFrom-WingetListOutput -Text $Output
+    if ($Packages.Count -eq 0) {
+        Write-SetupLog -Msg 'User context winget list returned no packages, falling back to admin context' -Type 'WARN'
+        $Output = winget list --source winget --accept-source-agreements --disable-interactivity 2>$Null | Out-String
+        $Packages = ConvertFrom-WingetListOutput -Text $Output
+    }
+    return $Packages
+}
+
+function Invoke-WingetLimited {
+    <#
+    .SYNOPSIS
+        Runs winget with the limited (non-elevated) user token.
+    .DESCRIPTION
+        A child process inherits elevation, so winget is started from a
+        temporary scheduled task registered with -RunLevel Limited instead. The
+        task is removed afterwards. Returns the winget exit code as a signed
+        integer, which is how winget itself reports it.
+    .PARAMETER Arguments
+        Winget arguments, e.g. 'install -e --id Benbuck.RBTray --silent'.
+    .PARAMETER TimeoutSeconds
+        How long to wait for the task to finish before giving up.
+    .EXAMPLE
+        $Code = Invoke-WingetLimited -Arguments 'install -e --id Benbuck.RBTray'
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Arguments,
+        [int]$TimeoutSeconds = 1800
+    )
+    $WingetPath = (Get-Command winget -ErrorAction Stop).Source
+    $PowershellPath = Join-Path $Env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    $TaskName = "WindowsSetup-winget-$PID"
+
+    $Command = $WingetPath + ' ' + $Arguments
+    $Base64Command = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($Command))
+    $TaskArguments = '-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -EncodedCommand ' + $Base64Command
+
+    $Action = New-ScheduledTaskAction -Execute $PowershellPath -Argument $TaskArguments
+    $Principal = New-ScheduledTaskPrincipal `
+        -UserId "$Env:USERDOMAIN\$Env:USERNAME" `
+        -LogonType Interactive `
+        -RunLevel Limited
+    $TaskSettings = New-ScheduledTaskSettingsSet `
+        -AllowStartIfOnBatteries `
+        -DontStopIfGoingOnBatteries `
+        -StartWhenAvailable `
+        -ExecutionTimeLimit ([TimeSpan]::FromSeconds($TimeoutSeconds))
+
+    try {
+        Register-ScheduledTask `
+            -TaskName $TaskName `
+            -Action $Action `
+            -Principal $Principal `
+            -Settings $TaskSettings `
+            -Force | Out-Null
+        Start-ScheduledTask -TaskName $TaskName
+
+        $Deadline = (Get-Date).AddSeconds($TimeoutSeconds)
+        while ((Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue).State -eq 'Running') {
+            if ((Get-Date) -gt $Deadline) {
+                throw "Timed out after $TimeoutSeconds seconds running winget '$Arguments' without admin privileges"
+            }
+            Start-Sleep -Seconds 5
+        }
+
+        # The task scheduler keeps the exit code as an unsigned 32-bit value,
+        # while winget reports the same bits as a negative number
+        $ExitCode = [Int64](Get-ScheduledTaskInfo -TaskName $TaskName -ErrorAction Stop).LastTaskResult
+        if ($ExitCode -ge 2147483648) {
+            $ExitCode -= 4294967296
+        }
+        return [Int32]$ExitCode
+    } finally {
+        Unregister-ScheduledTask -TaskName $TaskName -Confirm:$False -ErrorAction SilentlyContinue
+    }
+}
+
+function Install-PackageNonElevated {
+    <#
+    .SYNOPSIS
+        Installs or upgrades one package with the limited user token.
+    .DESCRIPTION
+        Portable and user-scope packages, and Spotify's installer, are not
+        permitted or fail in the elevated context. Treats exit codes 0, 1, 43,
+        and -1978335189 as success.
+    .PARAMETER Id
+        Winget package ID.
+    .PARAMETER Upgrade
+        Upgrade the installed package instead of installing it.
+    .EXAMPLE
+        Install-PackageNonElevated -Id 'Spotify.Spotify'
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Id,
+        [switch]$Upgrade
+    )
+    $WingetVerb = if ($Upgrade) { 'upgrade' } else { 'install' }
+    Write-SetupLog -Msg "$WingetVerb $Id (without admin privileges)"
+
+    try {
+        $ExitCode = Invoke-WingetLimited -Arguments `
+            "$WingetVerb -e --id $Id --silent --accept-package-agreements --accept-source-agreements"
+        # 0 = success; 1 = general success in some winget versions;
+        # 43 (0x2B) and -1978335189 (0x8A15002B) = no newer version available
+        if ($ExitCode -ne 0 -and $ExitCode -ne -1978335189 -and
+            $ExitCode -ne 43 -and $ExitCode -ne 1) {
+            Write-SetupLog -Msg "Non-elevated winget $WingetVerb failed for $Id with exit code $ExitCode" -Type 'WARN'
+        }
+    } catch {
+        Write-SetupLog -Msg ("Failed to run non-elevated winget {0} for {1}: {2}" -f $WingetVerb, $Id, $_.Exception.Message) -Type 'WARN'
     }
 }
 
 function Install-SetupPackage {
     <#
     .SYNOPSIS
-        Installs one winget package with retries on transient errors.
+        Installs or upgrades one winget package with retries on transient errors.
     .DESCRIPTION
         Exit codes 0 and -1978335189 count as success (installed/up-to-date).
         -1978335146 and -1978335212 are retried up to 3 times; other failures
         are logged as warnings without aborting the setup.
     .PARAMETER Id
         Winget package ID.
+    .PARAMETER Upgrade
+        Upgrade the installed package instead of installing it.
     .EXAMPLE
         Install-SetupPackage -Id 'Git.Git'
     #>
     [CmdletBinding()]
     param (
         [Parameter(Mandatory)]
-        [string]$Id
+        [string]$Id,
+        [switch]$Upgrade
     )
-    Write-SetupLog -Msg "Installing $Id"
+    $Action = if ($Upgrade) { 'Upgrading' } else { 'Installing' }
+    $Result = if ($Upgrade) { 'upgraded' } else { 'installed' }
+    Write-SetupLog -Msg "$Action $Id"
 
     $MaxRetries = 3
     $RetryCount = 0
+    $Attempts = 0
     $LastExitCode = -1
 
     while ($RetryCount -lt $MaxRetries) {
-        $ExitCode = Invoke-WingetInstallWithKeepAlive -Id $Id
+        $Attempts++
+        $ExitCode = Invoke-WingetInstallWithKeepAlive -Id $Id -Upgrade:$Upgrade
         $LastExitCode = $ExitCode
 
         if ($ExitCode -eq 0 -or $ExitCode -eq -1978335189) {
-            Write-SetupLog -Msg "Package $Id installed or already up-to-date"
+            Write-SetupLog -Msg "Package $Id $Result or already up-to-date"
+            return
+        }
+
+        # Winget will not install portable and user-scope packages from an
+        # elevated context, so retry those with the limited user token
+        if ($Script:WingetElevationBlockedExitCodes -contains $ExitCode) {
+            Write-SetupLog -Msg "Winget requires a non-elevated context for $Id (exit code $ExitCode), retrying with the limited user token" -Type 'WARN'
+            Install-PackageNonElevated -Id $Id -Upgrade:$Upgrade
             return
         }
 
@@ -627,12 +784,16 @@ function Install-SetupPackage {
             Write-SetupLog -Msg "Winget failed for $Id with exit code $ExitCode, retry $RetryCount/$MaxRetries..." -Type 'WARN'
             Start-Sleep -Seconds 10
 
-            $Installed = $Null | & winget list --exact --id $Id `
-                --accept-source-agreements --disable-interactivity 2>&1 |
-                Out-String
-            if ($Installed -match '(?im)\b$([regex]::Escape($Id))\b') {
-                Write-SetupLog -Msg "Package $Id installed successfully on retry"
-                return
+            # Presence only proves an install; an upgraded package was already
+            # present, so an upgrade has to be retried instead of assumed done
+            if (-not $Upgrade) {
+                $Installed = $Null | & winget list --exact --id $Id `
+                    --accept-source-agreements --disable-interactivity 2>&1 |
+                    Out-String
+                if ($Installed -match '(?im)\b$([regex]::Escape($Id))\b') {
+                    Write-SetupLog -Msg "Package $Id installed successfully on retry"
+                    return
+                }
             }
         } else {
             break
@@ -640,18 +801,22 @@ function Install-SetupPackage {
     }
 
     if ($LastExitCode -ne 0 -and $LastExitCode -ne -1978335189) {
-        Write-SetupLog -Msg "Winget failed for $Id with exit code $LastExitCode after $MaxRetries retries" -Type 'WARN'
+        Write-SetupLog -Msg "Winget failed for $Id with exit code $LastExitCode after $Attempts attempt(s)" -Type 'WARN'
     }
 }
 
 function Install-Packages {
     <#
     .SYNOPSIS
-        Installs winget packages from windows/winget-packages.txt.
+        Installs the missing winget packages and upgrades the outdated ones.
     .DESCRIPTION
         With -AllRecommended, every non-commented package in the list is
-        installed; otherwise only the strictly necessary packages. Already
-        installed packages are skipped. Spotify is installed non-elevated.
+        considered; otherwise only the strictly necessary packages. The
+        installed state comes from one winget list --source winget call:
+        listed packages that are missing are installed, listed packages that
+        are present are skipped, and every installed package with a newer
+        version in the Available column is upgraded, including packages that
+        are not in the list. Spotify is installed non-elevated.
     .PARAMETER AllRecommended
         Install all recommended packages instead of the minimal set.
     .EXAMPLE
@@ -684,35 +849,43 @@ function Install-Packages {
             ForEach-Object { $_.Trim() } |
             Where-Object { $_ -and -not $_.StartsWith('#') }
 
-        $PackagesToInstall = if ($AllRecommended) { $AllRecommendedPackages } else { $StrictlyNecessaryPackages }
+        $WantedPackages = @(if ($AllRecommended) { $AllRecommendedPackages } else { $StrictlyNecessaryPackages })
 
-        # Get all installed packages once, in user context, to speed up checking:
-        # admin context does not see user-installed packages like Spotify
-        $InstalledPackageIds = @{}
+        # One winget list call, in user context, to speed up checking: admin
+        # context does not see user-installed packages like Spotify
+        $InstalledPackages = @{}
         try {
-            $InstalledPackageIds = Get-UserInstalledPackageIds
-            if ($InstalledPackageIds.Count -eq 0) {
-                Write-SetupLog -Msg 'User context winget list returned no packages, falling back to admin context' -Type 'WARN'
-                $AllInstalled = winget list --accept-source-agreements --disable-interactivity 2>$Null
-                $AllInstalled -split '\r?\n' | ForEach-Object {
-                    if ($_ -match '\b([^\s]+)\s') {
-                        $InstalledPackageIds[$Matches[1]] = $True
-                    }
-                }
-            }
+            $InstalledPackages = Get-InstalledWingetPackages
         } catch {
             Write-SetupLog -Msg ("Could not get list of installed packages: {0}" -f $_.Exception.Message) -Type 'WARN'
         }
 
-        foreach ($PackageId in $PackagesToInstall) {
-            if ($InstalledPackageIds.ContainsKey($PackageId)) {
-                Write-SetupLog -Msg "Skipping already installed package $PackageId"
-                continue
-            }
+        $MissingPackages = @($WantedPackages | Where-Object { -not $InstalledPackages.ContainsKey($_) })
+        $OutdatedPackages = @($InstalledPackages.Keys |
+            Where-Object { $InstalledPackages[$_] } |
+            Sort-Object)
+
+        Write-SetupLog -Msg ("{0} of {1} listed package(s) to install: {2}" -f
+            $MissingPackages.Count, $WantedPackages.Count,
+            $(if ($MissingPackages.Count -gt 0) { $MissingPackages -join ', ' } else { 'none' }))
+        Write-SetupLog -Msg ("{0} installed package(s) to upgrade: {1}" -f
+            $OutdatedPackages.Count,
+            $(if ($OutdatedPackages.Count -gt 0) { $OutdatedPackages -join ', ' } else { 'none' }))
+
+        foreach ($PackageId in $MissingPackages) {
             if ($PackageId -eq 'Spotify.Spotify') {
-                Install-SpotifyNonElevated
+                Install-PackageNonElevated -Id $PackageId
             } else {
                 Install-SetupPackage -Id $PackageId
+            }
+        }
+
+        foreach ($PackageId in $OutdatedPackages) {
+            Write-SetupLog -Msg "Update available for $PackageId`: $($InstalledPackages[$PackageId])"
+            if ($PackageId -eq 'Spotify.Spotify') {
+                Install-PackageNonElevated -Id $PackageId -Upgrade
+            } else {
+                Install-SetupPackage -Id $PackageId -Upgrade
             }
         }
     } finally {

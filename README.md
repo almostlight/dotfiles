@@ -137,14 +137,23 @@ Phases run in order:
 
 ### Packages
 
-- Every ID in `winget-packages.txt` is installed with `winget install -e`, with
-  retries on the transient winget exit codes. Failures are logged as warnings
-  and do not abort the run.
-- Already installed packages are skipped. The check runs `winget list` in the
+- The installed state is read once from `winget list --source winget` in the
   user context, because the elevated context does not see user-installed
-  packages.
-- Spotify is installed through a hidden non-elevated process instead of the
-  elevated one.
+  packages. The table is parsed by the column offsets of its own header, so IDs
+  come from the `Id` column rather than from the first word of the name.
+- Listed IDs that are missing are installed with `winget install -e`; listed IDs
+  that are already present are skipped.
+- Every installed package whose `Available` column holds a newer version is
+  upgraded with `winget upgrade -e`, including packages that are not in
+  `winget-packages.txt`.
+- Retries run on the transient winget exit codes. Failures are logged as
+  warnings and do not abort the run.
+- Spotify, and portable or user-scope packages, are installed and upgraded with
+  the limited user token. A child process inherits elevation, so winget runs
+  from a temporary `-RunLevel Limited` scheduled task that is removed
+  afterwards. This also catches the case where winget refuses an elevated
+  install with exit code `-1978335107` (portable packages such as
+  `Benbuck.RBTray`).
 
 ### Fonts and terminal
 

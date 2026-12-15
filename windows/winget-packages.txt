@@ -46,7 +46,7 @@ Ninja-build.Ninja
 #Notion.Notion
 OpenRocket.OpenRocket
 OpenVPNTechnologies.OpenVPN
-OpenJS.NodeJS
+OpenJS.NodeJS.LTS
 #Oracle.JDK.21
 Oracle.JDK.26
 qBittorrent.qBittorrent
