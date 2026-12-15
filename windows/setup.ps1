@@ -49,6 +49,10 @@
 
     Requires administrator privileges; self-elevates via UAC if needed.
     Logs are written to %USERPROFILE%\scripts\setup.<timestamp>.log
+
+    When piped in ('irm <raw setup.ps1> | iex') the script has no file of its
+    own, so it downloads itself into %TEMP% and re-runs that copy, which lets
+    the steps spawn child processes.
 #>
 
 [CmdletBinding()]
@@ -195,10 +199,67 @@ function Start-ElevatedSetup {
     }
 }
 
+function Start-SetupFromTempCopy {
+    <#
+    .SYNOPSIS
+        Runs a downloaded copy of this script from %TEMP% and returns its exit code.
+    .DESCRIPTION
+        'irm <url> | iex' hands the script over as a string, so $PSCommandPath
+        is empty and the steps have no script file to relaunch in child
+        processes. This downloads setup.ps1 into %TEMP% and runs that copy with
+        -File, so the background steps and the elevated relaunch have a script
+        path again. The copy is removed afterwards. Returns the exit code of
+        the copy, or $Null when it could not be downloaded or started, so the
+        caller can run the steps in this process instead.
+    .EXAMPLE
+        $Code = Start-SetupFromTempCopy
+    #>
+    [CmdletBinding()]
+    param ()
+    $CopyPath = Join-Path $Env:TEMP "windows-setup-piped-$PID.ps1"
+    try {
+        Get-File -Url $Script:ScriptUrl -Out $CopyPath
+    } catch {
+        Write-SetupLog -Msg "Could not download a copy of the setup script: $($_.Exception.Message); running the steps in this process" -Type 'WARN'
+        return $Null
+    }
+
+    $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
+    if (-not $Shell) {
+        $Shell = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
+    }
+    if (-not $Shell) {
+        Write-SetupLog -Msg "Could not find PowerShell to run $CopyPath; running the steps in this process" -Type 'WARN'
+        Remove-Item $CopyPath -Force -ErrorAction SilentlyContinue
+        return $Null
+    }
+
+    Write-SetupLog -Msg "Running the setup from a downloaded copy at $CopyPath so the steps can start child processes"
+    try {
+        $Arguments = "-NoProfile -ExecutionPolicy Bypass -File `"$CopyPath`""
+        $Process = Start-Process $Shell -ArgumentList $Arguments -NoNewWindow -Wait -PassThru -ErrorAction Stop
+        return $Process.ExitCode
+    } catch {
+        Write-SetupLog -Msg "Could not run the downloaded setup script: $($_.Exception.Message); running the steps in this process" -Type 'WARN'
+        return $Null
+    } finally {
+        Remove-Item $CopyPath -Force -ErrorAction SilentlyContinue
+    }
+}
+
 $SetupFunctionsPath = Get-SetupFunctionsPath
 . $SetupFunctionsPath
 if ($SetupFunctionsPath -like (Join-Path $Env:TEMP 'SetupFunctions-*.ps1')) {
     Remove-Item $SetupFunctionsPath -Force -ErrorAction SilentlyContinue
+}
+
+# A piped script has no file of its own, so the background steps cannot
+# relaunch it in child processes: run a downloaded copy instead
+if (-not $WhatIf -and -not $RunStep -and -not $PSCommandPath) {
+    $RelaunchExitCode = Start-SetupFromTempCopy
+    if ($Null -ne $RelaunchExitCode) {
+        exit $RelaunchExitCode
+    }
 }
 
 if (-not $WhatIf -and -not $RunStep -and -not (Test-IsAdministrator)) {

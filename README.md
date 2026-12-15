@@ -100,11 +100,13 @@ without changing anything.
 irm https://raw.githubusercontent.com/almostlight/dotfiles/main/windows/setup.ps1 | iex
 ```
 
-When the script is piped it has no companion files next to it, so it downloads
+A piped script is only a string, with no file to relaunch, so it first downloads
+itself into `%TEMP%` and re-runs that copy. The copy then stages
 `SetupFunctions.ps1`, `msys2_setup.ps1`, and `winget-packages.txt` from the raw
-base URL defined at the top of `setup.ps1`, stages them and itself in `%TEMP%`,
-and relaunches elevated. The manual path uses the local copies instead, which is
-what an edited checkout expects.
+base URL defined at the top of `setup.ps1`, and relaunches elevated. Running from
+a file is what lets the packages, debloat, and system-features steps run in
+parallel in their own PowerShell windows. The manual path uses the local copies
+instead, which is what an edited checkout expects.
 
 ### Prompts
 
