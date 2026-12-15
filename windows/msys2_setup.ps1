@@ -93,17 +93,134 @@ function Clear-StalePacmanLock {
     return $staleLocksRemoved
 }
 
+# --- Helper function to build a comparable key for a PATH entry ---
+function Get-PathEntryKey {
+    param (
+        [Parameter(Mandatory)]
+        [string]$Entry
+    )
+
+    $Key = $Entry.Trim().TrimEnd('\', '/')
+    # A drive root must keep its separator, otherwise 'C:\' and 'C:' collide.
+    if ($Key -match '^[A-Za-z]:$') { $Key = "$Key\" }
+    return $Key.ToLowerInvariant()
+}
+
+# --- Helper function to normalize the user PATH and expose the MSYS2 binaries ---
+function Set-MsysUserPath {
+    <#
+    .SYNOPSIS
+        Normalizes the user PATH and prepends the MSYS2 bin directories.
+    .DESCRIPTION
+        Reads the user PATH and drops entries Windows cannot resolve (POSIX
+        paths and paths that swallowed their separator, so they carry a second
+        colon), together with duplicates and entries the machine PATH already
+        provides. Then prepends ucrt64\bin, mingw64\bin and usr\bin when they are
+        missing as whole entries. Entries are compared case-insensitively and
+        ignoring a trailing separator, and the registry value is only rewritten
+        when the result differs, so re-running the script is a no-op. The old
+        substring test (':\msys64\usr\bin' anywhere in the value) both matched
+        glued paths and missed nothing else, which is how duplicated and
+        corrupted entries accumulated.
+    .PARAMETER Msys2Path
+        Root of the MSYS2 installation, e.g. C:\msys64.
+    .PARAMETER WhatIf
+        If specified, only logs what would change without writing the registry.
+    .EXAMPLE
+        Set-MsysUserPath -Msys2Path 'C:\msys64'
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Msys2Path,
+        [switch]$WhatIf
+    )
+
+    $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
+
+    $MachineKeys = @{}
+    foreach ($MachineEntry in ([Environment]::GetEnvironmentVariable('Path', 'Machine') -split ';')) {
+        if ($MachineEntry.Trim()) {
+            $MachineKeys[(Get-PathEntryKey $MachineEntry)] = $true
+        }
+    }
+
+    $Kept = @()
+    $Keys = @{}
+    $Removed = @()
+
+    foreach ($Raw in ($UserPath -split ';')) {
+        $Entry = $Raw.Trim()
+        if (-not $Entry) { continue }
+
+        $Colons = $Entry.Split(':').Count - 1
+        $Invalid = $Entry.StartsWith('/') -or $Colons -gt 1 -or
+            ($Colons -eq 1 -and $Entry -notmatch '^[A-Za-z]:')
+        if ($Invalid) {
+            $Removed += "$Entry (not a Windows path)"
+            continue
+        }
+
+        $Key = Get-PathEntryKey $Entry
+        if ($Keys.ContainsKey($Key)) {
+            $Removed += "$Entry (duplicate)"
+            continue
+        }
+        if ($MachineKeys.ContainsKey($Key)) {
+            $Removed += "$Entry (already in the machine PATH)"
+            continue
+        }
+
+        $Keys[$Key] = $true
+        $Kept += $Entry
+    }
+
+    $Prepended = @()
+    foreach ($Dir in @('ucrt64\bin', 'mingw64\bin', 'usr\bin')) {
+        $Candidate = Join-Path $Msys2Path $Dir
+        $Key = Get-PathEntryKey $Candidate
+        if ($Keys.ContainsKey($Key) -or $MachineKeys.ContainsKey($Key)) { continue }
+        $Keys[$Key] = $true
+        $Prepended += $Candidate
+    }
+
+    $NewPath = (@($Prepended) + $Kept) -join ';'
+
+    foreach ($Removal in $Removed) {
+        Write-SetupLog -Msg "User PATH: dropping $Removal" -Type 'WARN'
+    }
+    foreach ($Addition in $Prepended) {
+        Write-SetupLog -Msg "User PATH: adding $Addition" -Type 'SUCCESS'
+    }
+
+    if ($NewPath -eq $UserPath) {
+        Write-SetupLog -Msg 'User PATH is already normalized, leaving it untouched' -Type 'INFO'
+        return
+    }
+
+    if ($WhatIf) {
+        Write-SetupLog -Msg "WHATIF: would rewrite the user PATH ($($Removed.Count) dropped, $($Prepended.Count) added)" -Type 'WHATIF'
+        return
+    }
+
+    [Environment]::SetEnvironmentVariable('Path', $NewPath, 'User')
+    $Env:Path = $NewPath
+    Write-SetupLog -Msg "User PATH rewritten: $($Removed.Count) entries dropped, $($Prepended.Count) added" -Type 'SUCCESS'
+}
+
 # --- Helper function to make Windows .exe files runnable from MSYS2 shells ---
 function Set-MsysWindowsPathProfile {
     <#
     .SYNOPSIS
-        Writes an MSYS2 profile.d script that appends the Windows PATH to the MSYS2 PATH.
+        Writes MSYS2 profile.d and fish conf.d scripts that append the Windows PATH to the MSYS2 PATH.
     .DESCRIPTION
         MSYS2 defaults to MSYS2_PATH_TYPE=minimal, which only exposes the Windows
-        system directories. This writes etc\profile.d\zz-windows-path.sh so every
-        login shell also gets the full Windows PATH (converted to POSIX form with
-        cygpath), making Windows .exe files runnable from the MSYS2 CLI while MSYS2
-        binaries keep precedence.
+        system directories. This writes etc\profile.d\zz-windows-path.sh for sh-like
+        login shells and etc\fish\conf.d\zz-windows-path.fish for fish, so both get
+        the full Windows PATH (converted to POSIX form with cygpath), making Windows
+        .exe files runnable from the MSYS2 CLI while MSYS2 binaries keep precedence.
+        fish never sources profile.d, so without the fish snippet tools that only
+        live in Windows PATH (pwsh.exe, winget.exe) stay unresolvable there.
     .PARAMETER Msys2Path
         Root of the MSYS2 installation, e.g. C:\msys64.
     .PARAMETER WhatIf
@@ -121,6 +238,8 @@ function Set-MsysWindowsPathProfile {
     $CygpathPath = Join-Path $Msys2Path 'usr\bin\cygpath.exe'
     $ProfileDir = Join-Path $Msys2Path 'etc\profile.d'
     $ProfileScript = Join-Path $ProfileDir 'zz-windows-path.sh'
+    $FishProfileDir = Join-Path $Msys2Path 'etc\fish\conf.d'
+    $FishProfileScript = Join-Path $FishProfileDir 'zz-windows-path.fish'
 
     if (-not (Test-Path $CygpathPath)) {
         Write-SetupLog -Msg "cygpath not found at $CygpathPath, cannot make Windows .exe files runnable from MSYS2" -Type 'WARN'
@@ -150,14 +269,31 @@ esac
 unset _msys2_win_path
 '@ -replace '__WIN_PATH__', $PosixWinPath
 
+    # fish reads its own startup files and never sources profile.d, so the sh
+    # snippet above does not reach it; MSYS2's /etc/fish/msys2.fish instead
+    # resets PATH to the MSYS2 paths plus a few Windows system directories.
+    $FishContent = @'
+# Added by msys2_setup.ps1: make Windows .exe files runnable from MSYS2 fish.
+# fish never sources /etc/profile.d, so the Windows PATH appended there for
+# sh-like shells is missing here. Append it after the MSYS2 paths, so MSYS2
+# tools keep precedence while Windows-only tools like pwsh.exe resolve.
+set -l _msys2_win_path '__WIN_PATH__'
+for _msys2_dir in (string split ':' -- $_msys2_win_path)
+    contains -- $_msys2_dir $PATH; or set -a PATH $_msys2_dir
+end
+set -e _msys2_win_path
+'@ -replace '__WIN_PATH__', $PosixWinPath
+
     if ($WhatIf) {
-        Write-SetupLog -Msg "WHATIF: would write $ProfileScript appending the Windows PATH to MSYS2 shells" -Type 'WHATIF'
+        Write-SetupLog -Msg "WHATIF: would write $ProfileScript and $FishProfileScript appending the Windows PATH to MSYS2 shells" -Type 'WHATIF'
         return
     }
 
     New-Item -ItemType Directory -Force -Path $ProfileDir | Out-Null
     Set-Content -Path $ProfileScript -Value $Content -Encoding UTF8
-    Write-SetupLog -Msg "Wrote $ProfileScript - Windows .exe files are now runnable from MSYS2 shells" -Type 'SUCCESS'
+    New-Item -ItemType Directory -Force -Path $FishProfileDir | Out-Null
+    Set-Content -Path $FishProfileScript -Value $FishContent -Encoding UTF8
+    Write-SetupLog -Msg "Wrote $ProfileScript and $FishProfileScript - Windows .exe files are now runnable from MSYS2 shells (sh and fish)" -Type 'SUCCESS'
 }
 
 # --- Helper function to link the user's .vimrc into the MSYS2 home directory ---
@@ -372,21 +508,7 @@ try {
     }
 
     Write-SetupLog -Msg 'Configuring PATH for MSYS2...'
-    $UserPath = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $NewPaths = @()
-    $NewPaths += Join-Path $Msys2Path 'ucrt64\bin'
-    $NewPaths += Join-Path $Msys2Path 'mingw64\bin'
-    $NewPaths += Join-Path $Msys2Path 'usr\bin'
-
-    foreach ($NewPath in $NewPaths) {
-        if ($UserPath -notlike "*$NewPath*") {
-            $UserPath = "$NewPath;$UserPath"
-        }
-    }
-    [Environment]::SetEnvironmentVariable('Path', $UserPath, 'User')
-
-    $Env:Path = $UserPath
-
+    Set-MsysUserPath -Msys2Path $Msys2Path -WhatIf:$WhatIf
     Write-SetupLog -Msg 'MSYS2 PATH configuration complete' -Type 'INFO'
 
     Write-SetupLog -Msg 'Making Windows .exe files runnable from MSYS2 shells...'

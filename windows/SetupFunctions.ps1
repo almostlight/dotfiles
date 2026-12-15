@@ -337,7 +337,7 @@ function Get-RawRepositoryFile {
         Thin wrapper over Get-File using the dotfiles raw base URL.
     .PARAMETER RelativePath
         Path relative to the repository root, e.g.
-        'scripts/post-install/windows/winget-packages.txt'.
+        'windows/winget-packages.txt'.
     .PARAMETER Out
         Destination path.
     .PARAMETER BaseUrl
@@ -345,7 +345,7 @@ function Get-RawRepositoryFile {
     .PARAMETER WorkPath
         Directory for the staging download.
     .EXAMPLE
-        Get-RawRepositoryFile -RelativePath 'scripts/post-install/windows/winget-packages.txt' -Out $List
+        Get-RawRepositoryFile -RelativePath 'windows/winget-packages.txt' -Out $List
     #>
     [CmdletBinding()]
     param (
@@ -451,12 +451,12 @@ function Restart-ExplorerShell {
 function Set-SymbolicLink {
     <#
     .SYNOPSIS
-        Creates a file symbolic link, replacing any existing target.
+        Creates a symbolic link to a file or directory, replacing any existing target.
     .DESCRIPTION
         Creates the target's parent directory when missing and verifies the
-        source file exists before linking.
+        source exists before linking.
     .PARAMETER Source
-        Existing file to link to.
+        Existing file or directory to link to.
     .PARAMETER Target
         Link path to create.
     .EXAMPLE
@@ -477,8 +477,8 @@ function Set-SymbolicLink {
     if (-not (Test-Path $ParentDir -PathType Container)) {
         New-Item -ItemType Directory -Force -Path $ParentDir | Out-Null
     }
-    if (-not (Test-Path $Source -PathType Leaf)) {
-        throw "Source file does not exist: $Source"
+    if (-not (Test-Path -LiteralPath $Source)) {
+        throw "Source does not exist: $Source"
     }
     New-Item -ItemType SymbolicLink -Path $Target -Target $Source -ErrorAction Stop | Out-Null
 }

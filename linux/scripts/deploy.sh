@@ -24,25 +24,28 @@ git config --global alias.last 'log -1 HEAD'
 git config --global alias.visual '!gitk'
 log_info "Git aliases configured"
 
-repo_root="$(dirname "$(realpath -s "$0")")/.."
+repo_root="$(dirname "$(realpath -s "$0")")/../.."
 script_dir=$(dirname "$(realpath -s "$0")")
-theme_dir="$repo_root/themes"
-headless_config_source="$repo_root/home/headless/config"
-graphical_config_source="$repo_root/home/graphical/config"
-headless_rc_source="$repo_root/home/headless/rc"
-graphical_rc_source="$repo_root/home/graphical/rc"
-headless_bin_source="$repo_root/home/headless/bin"
-graphical_bin_source="$repo_root/home/graphical/bin"
+theme_dir="$repo_root/common/themes"
+# Shared with the Windows setup: .config/, .vimrc, .ideavimrc and .vim/.
+# Deployed first, so the Linux overlay can replace same-named items.
+common_home_source="$repo_root/common/home"
+common_config_source="$common_home_source/.config"
+# Linux-only overlay, layered on top of the shared configuration
+linux_config_source="$repo_root/linux/home/.config/graphical"
 today=$(date -I)
 
-for source_dir in "$headless_config_source" "$graphical_config_source" \
-    "$headless_rc_source" "$graphical_rc_source" \
-    "$headless_bin_source" "$graphical_bin_source"; do
+for source_dir in "$common_home_source" "$common_config_source"; do
     if [[ ! -d "$source_dir" ]]; then
         log_error "Error: Source directory not found: $source_dir" >&2
         exit 1
     fi
 done
+
+if [[ "${DOTFILES_HEADLESS:-false}" != true && ! -d "$linux_config_source" ]]; then
+    log_error "Error: Source directory not found: $linux_config_source" >&2
+    exit 1
+fi
 
 
 link_item() {
@@ -128,27 +131,40 @@ unlink_directory_contents() {
     eval "$old_shopt" 2>/dev/null || true
 }
 
+link_shared_home_items() {
+    local item
+    for item in .vimrc .ideavimrc .vim; do
+        if [[ -e "$common_home_source/$item" ]]; then
+            link_item "$common_home_source/$item" "$HOME/$item"
+        fi
+    done
+}
+
+unlink_shared_home_items() {
+    local item target
+    for item in .vimrc .ideavimrc .vim; do
+        target="$HOME/$item"
+        if [[ -L "$target" ]] && [[ "$(readlink -f "$target")" == "$(readlink -f "$common_home_source/$item")" ]]; then
+            rm -f -- "$target"
+        fi
+    done
+}
+
 link_configs() {
-    link_directory_contents "$headless_config_source" "$HOME/.config/"
-    link_directory_contents "$headless_rc_source" "$HOME"
-    link_directory_contents "$headless_bin_source" "$HOME/.local/bin/"
+    link_directory_contents "$common_config_source" "$HOME/.config/"
+    link_shared_home_items
 
     if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-        link_directory_contents "$graphical_config_source" "$HOME/.config/"
-        link_directory_contents "$graphical_rc_source" "$HOME"
-        link_directory_contents "$graphical_bin_source" "$HOME/.local/bin/"
+        link_directory_contents "$linux_config_source" "$HOME/.config/"
     fi
 }
 
 unlink_configs() {
-    unlink_directory_contents "$headless_config_source" "$HOME/.config"
-    unlink_directory_contents "$headless_rc_source" "$HOME"
-    unlink_directory_contents "$headless_bin_source" "$HOME/.local/bin"
+    unlink_directory_contents "$common_config_source" "$HOME/.config"
+    unlink_shared_home_items
 
     if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-        unlink_directory_contents "$graphical_config_source" "$HOME/.config"
-        unlink_directory_contents "$graphical_rc_source" "$HOME"
-        unlink_directory_contents "$graphical_bin_source" "$HOME/.local/bin"
+        unlink_directory_contents "$linux_config_source" "$HOME/.config"
     fi
 }
 
@@ -272,10 +288,6 @@ if [[ "${1:-}" == --uninstall ]]; then
 fi
 
 # Make scripts executable
-chmod +x "$headless_bin_source"/*
-if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-    chmod +x "$graphical_bin_source"/*
-fi
 if [[ -d "$HOME/.config/sway/scripts" ]]; then
     chmod +x "$HOME/.config/sway/scripts"/*
 fi

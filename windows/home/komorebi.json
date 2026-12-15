@@ -10,7 +10,6 @@
   "border_style": "Square",
   "transparency": false,
   "transparency_alpha": 255,
-  "float_all_children": true,
   "theme": {
     "palette": "Custom",
     "colours": {
@@ -42,9 +41,6 @@
     "stackbar_background": "Base01",
     "bar_accent": "Base0D"
   },
-  "whitelist": [],
-  "blacklist": [],
-
 "manage_rules": [
   { "kind": "Class", "id": "SunAwtFrame" },
   { "kind": "Class", "id": "OpusApp" },
@@ -52,22 +48,20 @@
   { "kind": "Exe", "id": "PDFgear.exe" },
   { "kind": "Exe", "id": "MATLAB.exe" }
 ],
-"float_rules": [
+"floating_applications": [
   { "kind": "Class", "id": "ApplicationFrameWindow" },
   { "kind": "Class", "id": "TWizardForm" },
   { "kind": "Class", "id": "AutoHotkeyGUI" },
+  { "kind": "Exe", "id": "AutoHotkeyUX.exe" },
   { "kind": "Class", "id": "AutoHotkey" },
   { "kind": "Exe", "id": "Spotify.exe" },
   { "kind": "Exe", "id": "SnippingTool.exe" },
-  { "kind": "Exe", "id": "AutoHotkeyUX.exe" },
   { "kind": "Exe", "id": "YourPhoneAppProxyHost.exe" },
   { "kind": "Exe", "id": "SLDWORKS.exe" },
   { "kind": "Exe", "id": "NordVPN.exe" },
   { "kind": "Exe", "id": "EdgeBlock_x64.exe" },
   { "kind": "Exe", "id": "Photos.exe" },
-  { "kind": "Title", "id": "Figure " }
-],
-"floating_applications": [
+  { "kind": "Title", "id": "Figure " },
   {
     "kind": "Title",
     "id": "^(Nose Cone|Fins|Protuberances|Body Tube|Transition|BoatTail|FinCan|Booster|Launch Site|Mach_Alt|Recovery|Comments|About|OpenRocket Import|Preferences|Select Motor|Stage Motors|Flight Data Entry|Simulation Plots|Aero Plots|Fin Flutter Analysis|Export|OptimizeWt|Run Test)$",

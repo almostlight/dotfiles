@@ -35,15 +35,15 @@
     installs Fedora on WSL when that option was selected.
 
 .EXAMPLE
-    .\windows_setup.ps1
+    .\setup.ps1
     Runs the complete Windows setup.
 
 .EXAMPLE
-    .\windows_setup.ps1 -WhatIf
+    .\setup.ps1 -WhatIf
     Prints the phases and steps without making changes.
 
 .NOTES
-    File Name: windows_setup.ps1
+    File Name: setup.ps1
     Author: AlmostLight
     License: As-is
 
@@ -68,8 +68,8 @@ $Script:RepoHttpsUrl = 'https://github.com/almostlight/dotfiles.git'
 $Script:ThemesSubmoduleUrl = 'https://github.com/almostlight/themes.git'
 # Directory holding this script inside the repository; also the home directory
 # and theme assets source used by the deployment steps
-$Script:RepoWindowsSubdir = 'scripts/post-install/windows'
-$Script:ScriptUrl = "$Script:RepoRawBase/$Script:RepoWindowsSubdir/windows_setup.ps1"
+$Script:RepoWindowsSubdir = 'windows'
+$Script:ScriptUrl = "$Script:RepoRawBase/$Script:RepoWindowsSubdir/setup.ps1"
 $Script:PromptTimeoutSeconds = 5
 $Script:HadErrors = $False
 $Script:WhatIf = $WhatIf
@@ -153,7 +153,7 @@ function Start-ElevatedSetup {
         if ($PSCommandPath -and (Test-Path $PSCommandPath -PathType Leaf)) {
             Copy-Item $PSCommandPath $ElevatedScript -Force
             $LocalFiles = @(
-                @{ Source = Join-Path $PSScriptRoot 'home\scripts\windows-startup.ps1'; Target = $StagedFiles[1] }
+                @{ Source = Join-Path $PSScriptRoot 'scripts\windows-startup.ps1'; Target = $StagedFiles[1] }
                 @{ Source = Join-Path $PSScriptRoot 'SetupFunctions.ps1'; Target = $StagedFiles[2] }
                 @{ Source = Join-Path $PSScriptRoot 'msys2_setup.ps1'; Target = $StagedFiles[3] }
                 @{ Source = Join-Path $PSScriptRoot 'winget-packages.txt'; Target = $StagedFiles[4] }
@@ -647,7 +647,7 @@ function Install-SetupPackage {
 function Install-Packages {
     <#
     .SYNOPSIS
-        Installs winget packages from scripts/post-install/windows/winget-packages.txt.
+        Installs winget packages from windows/winget-packages.txt.
     .DESCRIPTION
         With -AllRecommended, every non-commented package in the list is
         installed; otherwise only the strictly necessary packages. Already
@@ -773,7 +773,7 @@ function Install-Vimrc {
     [CmdletBinding()]
     param ()
     $VimrcSource = Join-Path $Script:BasePath '.vimrc'
-    $VimrcUrl = 'https://raw.githubusercontent.com/almostlight/dotfiles/main/home/headless/rc/.vimrc'
+    $VimrcUrl = 'https://raw.githubusercontent.com/almostlight/dotfiles/main/common/home/.vimrc'
 
     if (Test-Path $VimrcSource) {
         Write-SetupLog -Msg "vimrc already exists at $VimrcSource"
@@ -1006,16 +1006,56 @@ function Copy-HomeConfigFiles {
         The startup script staged in %TEMP% by the elevated relaunch takes
         precedence over the repository copy.
     .PARAMETER RepoHomeDir
-        Path to the 'scripts\post-install\windows\home' directory in the
+        Path to the 'windows\home' directory in the
         repository clone.
+    .PARAMETER RepoScriptsDir
+        Path to the 'windows\scripts' directory in the repository clone. The
+        'scripts\...' entries are resolved against it, not against RepoHomeDir.
+    .PARAMETER RepoCommonHomeDir
+        Path to the 'common\home' directory in the repository clone. Its
+        '.config', '.vimrc', '.ideavimrc' and '.vim' are shared with the Linux
+        side and deployed before the Windows-specific files.
     .EXAMPLE
-        Copy-HomeConfigFiles -RepoHomeDir $RepoHomeDir
+        Copy-HomeConfigFiles -RepoHomeDir $RepoHomeDir -RepoScriptsDir $RepoScriptsDir -RepoCommonHomeDir $RepoCommonHomeDir
     #>
     [CmdletBinding()]
     param (
         [Parameter(Mandatory)]
-        [string]$RepoHomeDir
+        [string]$RepoHomeDir,
+        [Parameter(Mandatory)]
+        [string]$RepoScriptsDir,
+        [Parameter(Mandatory)]
+        [string]$RepoCommonHomeDir
     )
+    # Shared with the Linux side. Deployed first, so the Windows-specific
+    # entries below win when both trees provide the same name.
+    $CommonConfigDir = Join-Path $RepoCommonHomeDir '.config'
+    if (Test-Path -LiteralPath $CommonConfigDir -PathType Container) {
+        $TargetConfigDir = Join-Path $Script:BasePath '.config'
+        foreach ($Item in (Get-ChildItem -LiteralPath $CommonConfigDir -Force)) {
+            $Target = Join-Path $TargetConfigDir $Item.Name
+            try {
+                Set-SymbolicLink -Source $Item.FullName -Target $Target
+            } catch {
+                Write-SetupLog -Msg ('Failed to create symlink for {0} -> {1}: {2}' -f $Item.FullName, $Target, $_.Exception.Message) -Type 'WARN'
+            }
+        }
+        Write-SetupLog -Msg "Deployed shared configuration from $CommonConfigDir"
+    } else {
+        Write-SetupLog -Msg "Shared configuration not found, skipping: $CommonConfigDir" -Type 'WARN'
+    }
+
+    foreach ($SharedItem in @('.vimrc', '.ideavimrc', '.vim')) {
+        $SharedSource = Join-Path $RepoCommonHomeDir $SharedItem
+        if (-not (Test-Path -LiteralPath $SharedSource)) { continue }
+        $SharedTarget = Join-Path $Script:BasePath $SharedItem
+        try {
+            Set-SymbolicLink -Source $SharedSource -Target $SharedTarget
+        } catch {
+            Write-SetupLog -Msg ('Failed to create symlink for {0} -> {1}: {2}' -f $SharedSource, $SharedTarget, $_.Exception.Message) -Type 'WARN'
+        }
+    }
+
     $ConfigFiles = @{
         'komorebi.json' = 'komorebi.json'
         'komorebi.bar.json' = 'komorebi.bar.json'
@@ -1031,7 +1071,12 @@ function Copy-HomeConfigFiles {
     $TempStartupScript = Join-Path $Env:TEMP 'windows-setup-startup.ps1'
 
     foreach ($RelativePath in $ConfigFiles.Keys) {
-        $SourceFile = Join-Path $RepoHomeDir $RelativePath
+        # 'scripts\...' entries live in windows\scripts, beside home\
+        $SourceFile = if ($RelativePath -like 'scripts\*') {
+            Join-Path $RepoScriptsDir $RelativePath.Substring('scripts\'.Length)
+        } else {
+            Join-Path $RepoHomeDir $RelativePath
+        }
         $Target = Join-Path $Script:BasePath $ConfigFiles[$RelativePath]
 
         New-Item -ItemType Directory -Force -Path (Split-Path $Target) | Out-Null
@@ -1120,7 +1165,7 @@ function Get-ThemesDirectory {
         [Parameter(Mandatory)]
         [string]$RepositoryPath
     )
-    $ThemesDir = Join-Path $RepositoryPath 'themes'
+    $ThemesDir = Join-Path $RepositoryPath 'common\themes'
     if ((Test-Path $ThemesDir -PathType Container) -and
         (Get-ChildItem -LiteralPath $ThemesDir -Force -ErrorAction SilentlyContinue)) {
         Update-ThemesSubmodule -ThemesDirectory $ThemesDir
@@ -1141,12 +1186,12 @@ function Get-ThemesDirectory {
     $ErrorActionPreference = 'Continue'
     try {
         Write-SetupLog -Msg 'Initialising the themes submodule'
-        $SubmoduleOutput = & git -C $RepositoryPath submodule update --init --depth 1 -- themes 2>&1
+        $SubmoduleOutput = & git -C $RepositoryPath submodule update --init --depth 1 -- common/themes 2>&1
         if ($LASTEXITCODE -ne 0) {
             Write-SetupLog -Msg 'SSH submodule update failed; retrying over HTTPS' -Type 'WARN'
             $SubmoduleOutput = & git -C $RepositoryPath `
                 -c "submodule.themes.url=$Script:ThemesSubmoduleUrl" `
-                submodule update --init --depth 1 -- themes 2>&1
+                submodule update --init --depth 1 -- common/themes 2>&1
             if ($LASTEXITCODE -ne 0) {
                 throw "git submodule update for 'themes' failed with exit code $LASTEXITCODE`: $SubmoduleOutput"
             }
@@ -1217,10 +1262,17 @@ function Install-ThemeVimColorSchemes {
         return
     }
 
-    $ColorsDirectories = @(
-        (Join-Path $Script:BasePath '.vim\colors'),
-        (Join-Path $Script:BasePath 'vimfiles\colors')
-    )
+    # '.vim' is a symlink to the dotfiles clone, so writing theme schemes there
+    # would modify the repository; vim already reads the shared color schemes
+    # from that directory, so only vimfiles\colors needs the theme entries.
+    $VimDirectory = Join-Path $Script:BasePath '.vim'
+    $VimItem = Get-Item -LiteralPath $VimDirectory -Force -ErrorAction SilentlyContinue
+    $ColorsDirectories = @((Join-Path $Script:BasePath 'vimfiles\colors'))
+    if ($VimItem -and $VimItem.LinkType -eq 'SymbolicLink') {
+        Write-SetupLog -Msg "'.vim' links to the dotfiles clone; theme color schemes go to vimfiles\colors only"
+    } else {
+        $ColorsDirectories += (Join-Path $VimDirectory 'colors')
+    }
     foreach ($ColorScheme in $ColorSchemes) {
         foreach ($ColorsDirectory in $ColorsDirectories) {
             Set-SymbolicLink -Source $ColorScheme.FullName -Target (Join-Path $ColorsDirectory $ColorScheme.Name)
@@ -1510,10 +1562,10 @@ function Set-DefaultWallpaper {
         Sets the desktop and lock screen wallpaper from the themes submodule.
     .DESCRIPTION
         Prefers default.png and default_lock.png from the themes submodule and
-        falls back to the copies in the 'scripts\post-install\windows\home\.config'
+        falls back to the copies in the 'windows\home\.config'
         directory of the repository clone.
     .PARAMETER RepositoryPath
-        Path to the 'scripts\post-install\windows\home' directory in the
+        Path to the 'windows\home' directory in the
         repository clone.
     .PARAMETER ThemesDirectory
         Path to the themes submodule. Wallpapers from the repository are used
@@ -1712,10 +1764,12 @@ function Deploy-HomeConfiguration {
     [CmdletBinding()]
     param ()
     $RepoDir = Get-SetupRepository
-    $RepoHomeDir = Join-Path $RepoDir 'scripts\post-install\windows\home'
+    $RepoHomeDir = Join-Path $RepoDir 'windows\home'
+    $RepoScriptsDir = Join-Path $RepoDir 'windows\scripts'
+    $RepoCommonHomeDir = Join-Path $RepoDir 'common\home'
     $ThemesDir = Get-ThemesDirectory -RepositoryPath $RepoDir
 
-    Copy-HomeConfigFiles -RepoHomeDir $RepoHomeDir
+    Copy-HomeConfigFiles -RepoHomeDir $RepoHomeDir -RepoScriptsDir $RepoScriptsDir -RepoCommonHomeDir $RepoCommonHomeDir
     if ($ThemesDir) {
         Install-Themes -ThemesDirectory $ThemesDir
     }

@@ -4,6 +4,7 @@
 7zip.7zip
 AutoHotkey.AutoHotkey
 Bambulab.Bambustudio
+Benbuck.RBTray
 #ArduinoSA.IDE.stable
 Arm.GnuArmEmbeddedToolchain
 #Autodesk.Fusion
@@ -20,8 +21,6 @@ Git.Git
 GitHub.cli
 #GitHub.GitHubDesktop
 Inkscape.Inkscape
-#Oracle.JDK.21
-Oracle.JDK.26
 #Jellyfin.JellyfinMediaPlayer
 JRSoftware.InnoSetup
 #KeePassXCTeam.KeePassXC
@@ -47,6 +46,9 @@ Ninja-build.Ninja
 #Notion.Notion
 OpenRocket.OpenRocket
 OpenVPNTechnologies.OpenVPN
+OpenJS.NodeJS
+#Oracle.JDK.21
+Oracle.JDK.26
 qBittorrent.qBittorrent
 PDFgear.PDFgear
 #REALiX.HWiNFO
