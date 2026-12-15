@@ -869,17 +869,21 @@ function Install-SetupPackage {
 function Install-Packages {
     <#
     .SYNOPSIS
-        Installs the missing winget packages and upgrades the outdated ones.
+        Installs the missing winget packages and, on a full installation,
+        upgrades the outdated ones.
     .DESCRIPTION
         With -AllRecommended, every non-commented package in the list is
-        considered; otherwise only the strictly necessary packages. The
-        installed state comes from one winget list --source winget call:
-        listed packages that are missing are installed, listed packages that
-        are present are skipped, and every installed package with a newer
-        version in the Available column is upgraded, including packages that
-        are not in the list. Spotify is installed non-elevated.
+        considered and installed packages are upgraded; otherwise only the
+        strictly necessary packages are installed and nothing installed is
+        touched. The installed state comes from one winget list --source winget
+        call: listed packages that are missing are installed and listed
+        packages that are present are skipped. With -AllRecommended, every
+        installed package with a newer version in the Available column is
+        upgraded, including packages that are not in the list. Spotify is
+        installed non-elevated.
     .PARAMETER AllRecommended
-        Install all recommended packages instead of the minimal set.
+        Install all recommended packages instead of the minimal set, and
+        upgrade the installed ones.
     .EXAMPLE
         Install-Packages -AllRecommended
     #>
@@ -922,16 +926,25 @@ function Install-Packages {
         }
 
         $MissingPackages = @($WantedPackages | Where-Object { -not $InstalledPackages.ContainsKey($_) })
-        $OutdatedPackages = @($InstalledPackages.Keys |
-            Where-Object { $InstalledPackages[$_] } |
-            Sort-Object)
+        # Upgrades belong to the full installation; the minimal set leaves
+        # installed packages at the version that is already there
+        $OutdatedPackages = @()
+        if ($AllRecommended) {
+            $OutdatedPackages = @($InstalledPackages.Keys |
+                Where-Object { $InstalledPackages[$_] } |
+                Sort-Object)
+        }
 
         Write-SetupLog -Msg ("{0} of {1} listed package(s) to install: {2}" -f
             $MissingPackages.Count, $WantedPackages.Count,
             $(if ($MissingPackages.Count -gt 0) { $MissingPackages -join ', ' } else { 'none' }))
-        Write-SetupLog -Msg ("{0} installed package(s) to upgrade: {1}" -f
-            $OutdatedPackages.Count,
-            $(if ($OutdatedPackages.Count -gt 0) { $OutdatedPackages -join ', ' } else { 'none' }))
+        if ($AllRecommended) {
+            Write-SetupLog -Msg ("{0} installed package(s) to upgrade: {1}" -f
+                $OutdatedPackages.Count,
+                $(if ($OutdatedPackages.Count -gt 0) { $OutdatedPackages -join ', ' } else { 'none' }))
+        } else {
+            Write-SetupLog -Msg 'Skipping package upgrades (full installation not selected)'
+        }
 
         foreach ($PackageId in $MissingPackages) {
             if ($PackageId -eq 'Spotify.Spotify') {

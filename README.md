@@ -114,8 +114,9 @@ The run asks two questions, each with a five-second countdown that defaults to
 `n`, and both default to `n` when input is redirected:
 
 - `Install all recommended packages? [y/N]` — `y` installs every enabled ID in
-  `winget-packages.txt`; `n` installs only the strictly necessary set
-  (komorebi, whkd, AutoHotkey, PowerToys, PowerShell 7, MSYS2).
+  `winget-packages.txt` and upgrades the installed packages; `n` installs only
+  the strictly necessary set (komorebi, whkd, AutoHotkey, PowerToys, PowerShell
+  7, MSYS2) and leaves installed packages at their current versions.
 - `Install the latest Fedora on WSL? [y/N]`
 
 ### Phases
@@ -145,9 +146,10 @@ Phases run in order:
   come from the `Id` column rather than from the first word of the name.
 - Listed IDs that are missing are installed with `winget install -e`; listed IDs
   that are already present are skipped.
-- Every installed package whose `Available` column holds a newer version is
-  upgraded with `winget upgrade -e`, including packages that are not in
-  `winget-packages.txt`.
+- On a full installation, every installed package whose `Available` column holds
+  a newer version is upgraded with `winget upgrade -e`, including packages that
+  are not in `winget-packages.txt`. The minimal set only installs what is
+  missing and upgrades nothing.
 - Retries run on the transient winget exit codes. Failures are logged as
   warnings and do not abort the run.
 - Spotify, and portable or user-scope packages, are installed and upgraded with
