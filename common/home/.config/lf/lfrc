@@ -1,0 +1,9 @@
+# Replaces the previous ranger setup: hidden files stay visible
+set hidden
+set drawbox
+set period 1
+set scrolloff 10
+
+# ranger-style directory jumps
+map gh cd ~
+map gc cd ~/.config
