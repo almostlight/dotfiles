@@ -346,6 +346,88 @@ function Set-MsysVimrc {
 }
 
 
+# --- Helper function to install the packages listed in msys-packages.txt ---
+function Install-MsysPackageList {
+    <#
+    .SYNOPSIS
+        Installs every package named in msys-packages.txt.
+    .DESCRIPTION
+        Reads the package list that linux/full.sh installs from as well, one
+        exact package name per line, ignoring blank lines and lines that start
+        with '#'. The whole list goes into one pacman transaction with --needed,
+        so repeated runs are a no-op; when that transaction fails (an unknown
+        name, a stale mirror), every package is retried on its own so a single
+        bad entry cannot block the rest. A missing list is a warning, not an
+        error: the toolchain install above has already run.
+    .PARAMETER Msys2Path
+        Root of the MSYS2 installation, e.g. C:\msys64.
+    .PARAMETER PackageListPath
+        Path to msys-packages.txt, normally next to this script.
+    .PARAMETER WhatIf
+        If specified, only logs what would be installed.
+    .EXAMPLE
+        Install-MsysPackageList -Msys2Path 'C:\msys64' -PackageListPath 'C:\msys64\msys-packages.txt'
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Msys2Path,
+        [Parameter(Mandatory)]
+        [string]$PackageListPath,
+        [switch]$WhatIf
+    )
+
+    if (-not (Test-Path $PackageListPath -PathType Leaf)) {
+        Write-SetupLog -Msg "No package list at $PackageListPath, skipping the additional MSYS2 packages" -Type 'WARN'
+        return
+    }
+
+    $Packages = @(
+        Get-Content -Path $PackageListPath |
+            ForEach-Object { $_.Trim() } |
+            Where-Object { $_ -and -not $_.StartsWith('#') }
+    )
+
+    if ($Packages.Count -eq 0) {
+        Write-SetupLog -Msg "$PackageListPath lists no enabled packages" -Type 'WARN'
+        return
+    }
+
+    Write-SetupLog -Msg "Installing $($Packages.Count) package(s) from $PackageListPath"
+
+    if ($WhatIf) {
+        Write-SetupLog -Msg "WHATIF: would install $($Packages -join ', ')" -Type 'WHATIF'
+        return
+    }
+
+    $PacmanPath = Join-Path $Msys2Path 'usr\bin\pacman.exe'
+    $BatchArgs = @('-S', '--needed', '--noconfirm', '--disable-download-timeout') + $Packages
+    $Process = Start-Process -FilePath $PacmanPath -ArgumentList $BatchArgs -Wait -PassThru -NoNewWindow
+
+    if ($Process.ExitCode -eq 0) {
+        Write-SetupLog -Msg "Installed the packages from $PackageListPath" -Type 'SUCCESS'
+        return
+    }
+
+    Write-SetupLog -Msg "Batch install returned $($Process.ExitCode), retrying package by package" -Type 'WARN'
+    $Failed = @()
+    foreach ($Package in $Packages) {
+        $SingleArgs = @('-S', '--needed', '--noconfirm', '--disable-download-timeout', $Package)
+        $SingleProcess = Start-Process -FilePath $PacmanPath -ArgumentList $SingleArgs -Wait -PassThru -NoNewWindow
+        if ($SingleProcess.ExitCode -ne 0) {
+            $Failed += $Package
+            Write-SetupLog -Msg "Could not install $Package (exit code $($SingleProcess.ExitCode))" -Type 'WARN'
+        }
+    }
+
+    if ($Failed.Count -gt 0) {
+        Write-SetupLog -Msg "Packages that could not be installed: $($Failed -join ', ')" -Type 'WARN'
+    } else {
+        Write-SetupLog -Msg "Installed the packages from $PackageListPath" -Type 'SUCCESS'
+    }
+}
+
+
 try {
     $Msys2Path = 'C:\msys64'
 
@@ -506,6 +588,9 @@ try {
     if ($MissingTools.Count -gt 0) {
         Write-SetupLog -Msg "WARNING: Missing tools: $($MissingTools -join ', ')" -Type 'WARN'
     }
+
+    Write-SetupLog -Msg 'Installing the packages listed in msys-packages.txt...'
+    Install-MsysPackageList -Msys2Path $Msys2Path -PackageListPath (Join-Path $ModuleRoot 'msys-packages.txt') -WhatIf:$WhatIf
 
     Write-SetupLog -Msg 'Configuring PATH for MSYS2...'
     Set-MsysUserPath -Msys2Path $Msys2Path -WhatIf:$WhatIf

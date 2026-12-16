@@ -7,10 +7,9 @@ pacman_common_pkg_list="git curl jq tailscale vim ranger unzip openssh base-deve
 pacman_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fira-code-fonts"
 dnf_common_pkg_list="git curl jq tailscale vim ranger unzip openssh base-devel fastfetch trash-cli tesseract wget fish"
 dnf_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fira-code-fonts"
-# MSYS2 packages the CLI tools in its msys repository; fastfetch and tesseract
-# only exist as ucrt64 mingw-w64 packages, and nothing provides tailscale,
-# ranger or trash-cli, so those are left out. bsdunzip provides unzip.
-msys2_common_pkg_list="git curl jq vim openssh base-devel wget fish bsdunzip mingw-w64-ucrt-x86_64-fastfetch mingw-w64-ucrt-x86_64-tesseract-ocr"
+# The MSYS2 packages live in windows/msys-packages.txt, which the Windows setup
+# also installs. That file ships in the repository, so MSYS2 clones first and
+# installs afterwards; see msys2_pkg_file below.
 
 msys2=0
 case "$(uname -s)" in
@@ -37,6 +36,7 @@ run_as_root() {
 current_user=$(id -un)
 git_dir="$HOME/github"
 target_path="$git_dir/dotfiles_by_almostlight"
+msys2_pkg_file="$target_path/windows/msys-packages.txt"
 repo_ssh_url="git@github.com:almostlight/dotfiles.git"
 repo_https_url="https://github.com/almostlight/dotfiles.git"
 themes_https_url="https://github.com/almostlight/themes.git"
@@ -105,13 +105,27 @@ else
 	fi
 fi
 
+# Reads the MSYS2 package names the way the Windows setup reads its winget list:
+# one exact name per line, blank lines and lines starting with '#' ignored, and
+# carriage returns dropped because a Windows checkout may keep them.
+read_msys2_packages() {
+	if [[ ! -f "$msys2_pkg_file" ]]; then
+		printf 'Error: package list not found: %s\n' "$msys2_pkg_file" >&2
+		return 1
+	fi
+	sed -e 's/\r$//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' "$msys2_pkg_file" |
+		grep -v -e '^#' -e '^$'
+}
+
 # Install packages based on distro
 install_packages() {
 	if [[ $msys2 -eq 1 ]]; then
+		local msys2_packages
 		# --needed: skip what is installed (a plain -S reinstalls every run);
 		# no -Syu: upgrading the whole MSYS2 tree replaces runtime DLLs under
 		# the shells that are currently running and breaks them.
-		run_as_root pacman -Sy --noconfirm --needed $msys2_common_pkg_list
+		msys2_packages=$(read_msys2_packages)
+		run_as_root pacman -Sy --noconfirm --needed $msys2_packages
 	elif command -v apt &> /dev/null; then
 		run_as_root apt update
 		if [[ "$server" == true ]]; then
@@ -177,7 +191,7 @@ selected_package_list() {
 	local common_packages graphical_packages
 	if [[ $msys2 -eq 1 ]]; then
 		# MSYS2 is headless by definition here, so the graphical list is skipped
-		printf '%s\n' "$msys2_common_pkg_list"
+		read_msys2_packages
 		return 0
 	fi
 	if command -v apt &> /dev/null; then
@@ -274,7 +288,14 @@ remove_packages() {
 if [[ -d "$HOME/.cache" ]]; then
 	find "$HOME/.cache" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +
 fi
-if [[ "$action" == install ]]; then
+if [[ "$action" == install && $msys2 -eq 1 ]]; then
+	# The package list ships in the repository, so it cannot be read yet. git is
+	# the one package the clone itself needs, and it is already there on most
+	# MSYS2 installs; the rest are installed below, from the clone.
+	if ! command -v git &> /dev/null; then
+		run_as_root pacman -Sy --noconfirm --needed git
+	fi
+elif [[ "$action" == install ]]; then
 	record_new_packages
 	install_packages
 	record_login_shells
@@ -311,6 +332,12 @@ if [[ "$headless" == false ]]; then
 		printf 'SSH submodule clone failed; retrying over HTTPS.\n' >&2
 		git -c submodule.themes.url="$themes_https_url" submodule update --init --recursive --depth 1
 	fi
+fi
+
+if [[ "$action" == install && $msys2 -eq 1 ]]; then
+	# The clone now provides windows/msys-packages.txt, so install the rest.
+	record_new_packages
+	install_packages
 fi
 
 export DOTFILES_HEADLESS="$headless"

@@ -1,0 +1,26 @@
+## MSYS2 packages installed by windows/msys2_setup.ps1 and linux/full.sh.
+## One exact package name per line. Prefix a package name with '#' to disable it.
+## Names without a repository prefix come from the msys repository; the
+## mingw-w64-* entries come from ucrt64.
+## The Mingw-w64 UCRT toolchain (gcc, g++, gdb, make) is installed separately by
+## msys2_setup.ps1, together with its retries.
+
+git
+curl
+jq
+vim
+openssh
+base-devel
+wget
+fish
+bsdunzip
+mingw-w64-ucrt-x86_64-github-cli
+mingw-w64-ucrt-x86_64-fastfetch
+mingw-w64-ucrt-x86_64-tesseract-ocr
+mingw-w64-ucrt-x86_64-doxygen
+mingw-w64-ucrt-x86_64-texlive-extra-utils
+
+## MSYS2 packages none of these, so full.sh installs nothing for them.
+#ranger
+#trash-cli
+#tailscale

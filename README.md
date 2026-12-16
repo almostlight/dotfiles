@@ -12,6 +12,7 @@
 | `windows/SetupFunctions.ps1` | Shared helpers (logging, downloads, registry, symbolic links, DISM feature state). Dot-sourced by `setup.ps1` and `msys2_setup.ps1` |
 | `windows/msys2_setup.ps1` | The MSYS2 development environment. Also runnable on its own |
 | `windows/winget-packages.txt` | Package IDs installed by `setup.ps1`. One exact winget ID per line; a line starting with `#` is disabled |
+| `windows/msys-packages.txt` | MSYS2 packages installed by `msys2_setup.ps1` and `linux/full.sh`. One exact package name per line; a line starting with `#` is disabled |
 | `windows/home/` | Windows-specific configuration deployed to `%USERPROFILE%`: `komorebi.json`, `komorebi.bar.json`, `.config/whkdrc`, `workspace-apps.json` |
 | `windows/scripts/` | Helper scripts deployed to `%USERPROFILE%\scripts`: `windows-startup.ps1`, `open-workspace-apps.ps1`, `keep_taskbar_hidden.ps1`, and `autohotkey/`. `StartupLauncher.cs` stays in the repository and is compiled into `windows-startup-launcher.exe` by `setup.ps1` |
 
@@ -77,10 +78,11 @@ Both installers work inside MSYS2 and detect it from `uname -s` (`MSYS*`,
 - `pacman` runs as the invoking user, because MSYS2 ships no working `sudo`, and
   with `--needed`. Neither script upgrades the whole tree (`-Syu`): that replaces
   runtime DLLs under the shells that are already running.
-- `full.sh` installs the msys-repository tools plus
-  `mingw-w64-ucrt-x86_64-fastfetch` and `mingw-w64-ucrt-x86_64-tesseract-ocr`
-  from ucrt64, and skips the graphical set. `tailscale`, `ranger` and `trash-cli`
-  have no MSYS2 package.
+- `full.sh` installs `windows/msys-packages.txt` — the same list
+  `msys2_setup.ps1` installs — and skips the graphical set. Because the list
+  ships in the repository, it installs `git`, clones (or pulls) first, and then
+  installs the rest from the clone. `ranger`, `trash-cli` and `tailscale` stay
+  disabled in that file: MSYS2 packages none of them.
 - Neither script asks the headless/server questions on MSYS2, and neither changes
   the login shell: MSYS2 starts its shells from the terminal profile, so start
   `fish` from its own profile.
@@ -124,8 +126,9 @@ irm https://raw.githubusercontent.com/almostlight/dotfiles/main/windows/setup.ps
 
 A piped script is only a string, with no file to relaunch, so it first downloads
 itself into `%TEMP%` and re-runs that copy. The copy then stages
-`SetupFunctions.ps1`, `msys2_setup.ps1`, and `winget-packages.txt` from the raw
-base URL defined at the top of `setup.ps1`, and relaunches elevated. Running from
+`SetupFunctions.ps1`, `msys2_setup.ps1`, `winget-packages.txt`, and
+`msys-packages.txt` from the raw base URL defined at the top of `setup.ps1`, and
+relaunches elevated. Running from
 a file is what lets the packages, debloat, and system-features steps run in
 parallel in their own PowerShell windows. The manual path uses the local copies
 instead, which is what an edited checkout expects.
@@ -197,6 +200,10 @@ Phases run in order:
 
 - Removes stale `pacman` lock files, then installs and verifies the
   `mingw-w64-ucrt-x86_64-toolchain` (gcc, g++, gdb, make).
+- Installs the packages listed in `msys-packages.txt`, resolved next to the
+  script so both the clone and the staged `%TEMP%` copy work. The list goes into
+  one `pacman -S --needed` transaction, with a package-by-package retry when that
+  transaction fails, so a single unknown name cannot block the rest.
 - Normalizes the user `PATH` and prepends `ucrt64\bin`, `mingw64\bin`, and
   `usr\bin` when they are missing as whole entries. Blank entries, POSIX paths,
   paths that lost their separator (a second colon), duplicates, and entries the

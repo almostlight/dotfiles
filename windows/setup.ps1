@@ -141,8 +141,9 @@ function Start-ElevatedSetup {
         Re-runs this script elevated via UAC and exits with its exit code.
     .DESCRIPTION
         Stages this script plus its companion files (SetupFunctions.ps1,
-        msys2_setup.ps1, windows-startup.ps1) into %TEMP%, or downloads them
-        when running from a pipeline, then launches an elevated PowerShell.
+        msys2_setup.ps1, windows-startup.ps1, and the winget/msys2 package
+        lists) into %TEMP%, or downloads them when running from a pipeline, then
+        launches an elevated PowerShell.
     .EXAMPLE
         Start-ElevatedSetup
     #>
@@ -154,7 +155,8 @@ function Start-ElevatedSetup {
         (Join-Path $Env:TEMP 'windows-setup-startup.ps1'),
         (Join-Path $Env:TEMP 'SetupFunctions.ps1'),
         (Join-Path $Env:TEMP 'msys2_setup.ps1'),
-        (Join-Path $Env:TEMP 'winget-packages.txt')
+        (Join-Path $Env:TEMP 'winget-packages.txt'),
+        (Join-Path $Env:TEMP 'msys-packages.txt')
     )
     try {
         if ($PSCommandPath -and (Test-Path $PSCommandPath -PathType Leaf)) {
@@ -164,6 +166,7 @@ function Start-ElevatedSetup {
                 @{ Source = Join-Path $PSScriptRoot 'SetupFunctions.ps1'; Target = $StagedFiles[2] }
                 @{ Source = Join-Path $PSScriptRoot 'msys2_setup.ps1'; Target = $StagedFiles[3] }
                 @{ Source = Join-Path $PSScriptRoot 'winget-packages.txt'; Target = $StagedFiles[4] }
+                @{ Source = Join-Path $PSScriptRoot 'msys-packages.txt'; Target = $StagedFiles[5] }
             )
             foreach ($File in $LocalFiles) {
                 if (Test-Path $File.Source -PathType Leaf) {
@@ -175,6 +178,7 @@ function Start-ElevatedSetup {
             Get-RawRepositoryFile -RelativePath "$Script:RepoWindowsSubdir/SetupFunctions.ps1" -Out $StagedFiles[2]
             Get-RawRepositoryFile -RelativePath "$Script:RepoWindowsSubdir/msys2_setup.ps1" -Out $StagedFiles[3]
             Get-RawRepositoryFile -RelativePath "$Script:RepoWindowsSubdir/winget-packages.txt" -Out $StagedFiles[4]
+            Get-RawRepositoryFile -RelativePath "$Script:RepoWindowsSubdir/msys-packages.txt" -Out $StagedFiles[5]
         }
 
         $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
