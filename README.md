@@ -13,7 +13,7 @@
 | `windows/msys2_setup.ps1` | The MSYS2 development environment. Also runnable on its own |
 | `windows/winget-packages.txt` | Package IDs installed by `setup.ps1`. One exact winget ID per line; a line starting with `#` is disabled |
 | `windows/home/` | Windows-specific configuration deployed to `%USERPROFILE%`: `komorebi.json`, `komorebi.bar.json`, `.config/whkdrc`, `workspace-apps.json` |
-| `windows/scripts/` | Helper scripts deployed to `%USERPROFILE%\scripts`: `windows-startup.ps1`, `open-workspace-apps.ps1`, `keep_taskbar_hidden.ps1`, and `autohotkey/` |
+| `windows/scripts/` | Helper scripts deployed to `%USERPROFILE%\scripts`: `windows-startup.ps1`, `open-workspace-apps.ps1`, `keep_taskbar_hidden.ps1`, and `autohotkey/`. `StartupLauncher.cs` stays in the repository and is compiled into `windows-startup-launcher.exe` by `setup.ps1` |
 
 ## Shared configuration
 
@@ -68,6 +68,28 @@ linking theme assets (so the commit pinned here does not decide which themes get
 deployed), installs spotifyd and the tesseract data, and enables the desktop
 services. `./linux/scripts/deploy.sh --uninstall` removes the links and restores
 the most recent backup.
+
+### 4. MSYS2
+
+Both installers work inside MSYS2 and detect it from `uname -s` (`MSYS*`,
+`MINGW*` or `CYGWIN*`):
+
+- `pacman` runs as the invoking user, because MSYS2 ships no working `sudo`, and
+  with `--needed`. Neither script upgrades the whole tree (`-Syu`): that replaces
+  runtime DLLs under the shells that are already running.
+- `full.sh` installs the msys-repository tools plus
+  `mingw-w64-ucrt-x86_64-fastfetch` and `mingw-w64-ucrt-x86_64-tesseract-ocr`
+  from ucrt64, and skips the graphical set. `tailscale`, `ranger` and `trash-cli`
+  have no MSYS2 package.
+- Neither script asks the headless/server questions on MSYS2, and neither changes
+  the login shell: MSYS2 starts its shells from the terminal profile, so start
+  `fish` from its own profile.
+- `minimal.sh` generates host keys and starts `sshd` directly, since MSYS2 has no
+  service manager.
+- `deploy.sh` links `common/home` into the MSYS2 home (`C:\msys64\home\<user>`)
+  and skips the graphical overlay, the themes, `systemctl`, Tailscale and the
+  tesseract data install. Symlinks need developer mode or
+  `MSYS=winsymlinks:nativestrict`; otherwise `ln` copies instead of linking.
 
 ## Windows
 
@@ -217,19 +239,41 @@ Phases run in order:
   `%USERPROFILE%\.config`.
 - The legacy `01-startup.lnk` shortcut is removed from the global Startup folder.
 - Two logon tasks are registered:
-  - `Graphical Environment Startup` runs `windows-startup.ps1` at logon, highest
-    privileges.
+  - `Graphical Environment Startup` runs `scripts\windows-startup-launcher.exe`
+    at logon, highest privileges, task priority 0, no execution time limit. When
+    the launcher is missing it runs `windows-startup.ps1` instead.
   - `Komorebi Process Watchdog` runs the same script with `-BarWatchdog`,
     restarted every minute up to 999 times with no execution time limit, and is
     started immediately. It keeps `komorebi` and one `komorebi-bar` per monitor
     running, dropping to a single bar when displays are duplicated so bars do not
-    stack, and guards itself with a named mutex.
+    stack, keeps a single `whkd` next to `komorebi`, restarts both through the
+    launcher, and guards itself with a named mutex.
 
 ### Desktop sessions
 
-`windows-startup.ps1` sets the priority of `komorebi`, `whkd`, and AutoHotkey to
-High, starts PowerToys and the AutoHotkey `master.ahk` script when they are not
-running, and then launches the workspace applications.
+Logon runs in two stages, because `powershell.exe` needs seconds to load while
+the disk is busy:
+
+1. `scripts\windows-startup-launcher.exe` — `windows\scripts\StartupLauncher.cs`
+   compiled by `setup.ps1`, with no dependencies. It creates `komorebi`, `whkd`,
+   PowerToys, `komorebi-bar`, and AutoHotkey with `HIGH_PRIORITY_CLASS` at
+   creation, so none of them ever runs at normal priority, and with EcoQoS
+   power throttling off so the startup burst is not parked on efficiency cores.
+   It skips whatever is already running, and writes
+   `%TEMP%\windows-startup-launcher.log`. The launcher starts `whkd` itself
+   instead of passing `--whkd` to `komorebic`, which keeps `whkd` at high
+   priority and starts it in parallel with `komorebi` rather than seconds after
+   it.
+2. `windows-startup.ps1` — the idempotent remainder, started by the launcher:
+   it tops up the priorities of `komorebi`, `whkd`, `komorebi-bar`, PowerToys,
+   and AutoHotkey, starts PowerToys and `master.ahk` when they are not running,
+   and then launches the workspace applications.
+
+Defender real-time scanning is excluded for the `komorebi`, `whkd`, AutoHotkey,
+and PowerToys directories and for `%USERPROFILE%\scripts`, since scanning those
+binaries at every logon was the largest remaining cost. The exclusions are
+skipped with a warning when Defender is unavailable or Tamper Protection refuses
+them.
 
 `scripts/open-workspace-apps.ps1` runs at logon when `workspace-apps.json`
 exists: it resolves each workspace name against `komorebi.json`, waits for
@@ -368,8 +412,9 @@ per check:
 - Window corners are set to square.
 - The Polish keyboard layout is configured.
 - `scripts\windows-startup.ps1` is deployed.
+- The startup launcher is compiled next to it.
 - The `Graphical Environment Startup` and `Komorebi Process Watchdog` tasks are
-  registered.
+  registered, and the startup task runs the launcher.
 - Hyper-V is enabled.
 - The Teams startup task is disabled.
 - No third-party autostart entries remain in the `Run` keys or Startup folders.

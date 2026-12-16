@@ -57,7 +57,14 @@ fi
 case "$pm" in
 	apt-get) run_as_root apt-get install -y fastfetch 2>/dev/null || printf 'Warning: fastfetch is not available via apt-get; skipping it.\n' >&2 ;;
 	dnf) run_as_root dnf install -y fastfetch 2>/dev/null || printf 'Warning: fastfetch is not available via dnf; skipping it.\n' >&2 ;;
-	pacman) run_as_root pacman -S --noconfirm --needed fastfetch 2>/dev/null || printf 'Warning: fastfetch is not available via pacman; skipping it.\n' >&2 ;;
+	pacman)
+		# fastfetch lives in the ucrt64 repository on MSYS2, not in msys.
+		fastfetch_pkg=fastfetch
+		if [[ $msys2 -eq 1 ]]; then
+			fastfetch_pkg=mingw-w64-ucrt-x86_64-fastfetch
+		fi
+		run_as_root pacman -S --noconfirm --needed "$fastfetch_pkg" 2>/dev/null || printf 'Warning: fastfetch is not available via pacman; skipping it.\n' >&2
+		;;
 esac
 
 if [[ $msys2 -eq 1 ]]; then
@@ -77,21 +84,27 @@ else
 	exit 1
 fi
 
-fish_path=$(command -v fish)
-if ! grep -Fxq "$fish_path" /etc/shells 2>/dev/null; then
-	printf '%s\n' "$fish_path" | run_as_root tee -a /etc/shells >/dev/null
-fi
-current_shell=
-if command -v getent >/dev/null 2>&1; then
-	current_shell=$(getent passwd "$current_user" | cut -d: -f7)
-elif [[ -f /etc/passwd ]]; then
-	current_shell=$(awk -F: -v u="$current_user" '$1 == u { print $NF }' /etc/passwd)
-fi
-if [[ -n "$current_shell" && "$current_shell" != "$fish_path" ]]; then
-	if command -v chsh >/dev/null 2>&1; then
-		run_as_root chsh -s "$fish_path" "$current_user"
-	else
-		printf 'Note: chsh is unavailable on MSYS2; skipping the login shell change.\n'
+if [[ $msys2 -eq 1 ]]; then
+	# MSYS2 starts its shells from the terminal profile, not from the shell
+	# recorded in /etc/passwd, and ships no chsh to change that record anyway.
+	printf 'Note: MSYS2 has no login shell to change; start fish from its own terminal profile.\n'
+else
+	fish_path=$(command -v fish)
+	if ! grep -Fxq "$fish_path" /etc/shells 2>/dev/null; then
+		printf '%s\n' "$fish_path" | run_as_root tee -a /etc/shells >/dev/null
+	fi
+	current_shell=
+	if command -v getent >/dev/null 2>&1; then
+		current_shell=$(getent passwd "$current_user" | cut -d: -f7)
+	elif [[ -f /etc/passwd ]]; then
+		current_shell=$(awk -F: -v u="$current_user" '$1 == u { print $NF }' /etc/passwd)
+	fi
+	if [[ -n "$current_shell" && "$current_shell" != "$fish_path" ]]; then
+		if command -v chsh >/dev/null 2>&1; then
+			run_as_root chsh -s "$fish_path" "$current_user"
+		else
+			printf 'Warning: chsh is unavailable; leaving the login shell unchanged.\n' >&2
+		fi
 	fi
 fi
 

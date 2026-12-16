@@ -7,6 +7,33 @@ pacman_common_pkg_list="git curl jq tailscale vim ranger unzip openssh base-deve
 pacman_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fira-code-fonts"
 dnf_common_pkg_list="git curl jq tailscale vim ranger unzip openssh base-devel fastfetch trash-cli tesseract wget fish"
 dnf_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fira-code-fonts"
+# MSYS2 packages the CLI tools in its msys repository; fastfetch and tesseract
+# only exist as ucrt64 mingw-w64 packages, and nothing provides tailscale,
+# ranger or trash-cli, so those are left out. bsdunzip provides unzip.
+msys2_common_pkg_list="git curl jq vim openssh base-devel wget fish bsdunzip mingw-w64-ucrt-x86_64-fastfetch mingw-w64-ucrt-x86_64-tesseract-ocr"
+
+msys2=0
+case "$(uname -s)" in
+	MINGW*|MSYS*|CYGWIN*) msys2=1 ;;
+esac
+
+# MSYS2 is single-user and ships no sudo; its pacman runs as the invoking user.
+# Every privileged command goes through run_as_root, so the rest of the script
+# stays identical on Linux, where the same calls need sudo.
+if [[ $msys2 -eq 1 || $EUID -eq 0 ]]; then
+	sudo_cmd=()
+else
+	if ! command -v sudo >/dev/null 2>&1; then
+		printf 'Error: sudo is required when the script is not run as root.\n' >&2
+		exit 1
+	fi
+	sudo_cmd=(sudo)
+fi
+
+run_as_root() {
+	"${sudo_cmd[@]}" "$@"
+}
+
 current_user=$(id -un)
 git_dir="$HOME/github"
 target_path="$git_dir/dotfiles_by_almostlight"
@@ -52,83 +79,107 @@ else
 	action=install
 fi
 
-read -r -p "=> Is this a WSL/headless installation? [Y/n] " headless_answer < /dev/tty
-if [[ "$headless_answer" =~ ^[Nn]$ ]]; then
-	headless=false
-else
+# MSYS2 runs on Windows: there is no desktop session to configure, no systemd
+# and no login shell to change, so both questions only have one answer there.
+if [[ $msys2 -eq 1 ]]; then
 	headless=true
-fi
-
-# Server installs are headless-only: only CLI software, then exit early
-if [[ "$headless" == true ]]; then
-	read -r -p "=> Is this a server installation? [Y/n] " server_answer < /dev/tty
-	if [[ "$server_answer" =~ ^[Nn]$ ]]; then
-		server=false
-	else
-		server=true
-	fi
-else
 	server=false
+else
+	read -r -p "=> Is this a WSL/headless installation? [Y/n] " headless_answer < /dev/tty
+	if [[ "$headless_answer" =~ ^[Nn]$ ]]; then
+		headless=false
+	else
+		headless=true
+	fi
+
+	# Server installs are headless-only: only CLI software, then exit early
+	if [[ "$headless" == true ]]; then
+		read -r -p "=> Is this a server installation? [Y/n] " server_answer < /dev/tty
+		if [[ "$server_answer" =~ ^[Nn]$ ]]; then
+			server=false
+		else
+			server=true
+		fi
+	else
+		server=false
+	fi
 fi
 
 # Install packages based on distro
 install_packages() {
-	if command -v apt &> /dev/null; then
-		sudo apt update
+	if [[ $msys2 -eq 1 ]]; then
+		# --needed: skip what is installed (a plain -S reinstalls every run);
+		# no -Syu: upgrading the whole MSYS2 tree replaces runtime DLLs under
+		# the shells that are currently running and breaks them.
+		run_as_root pacman -Sy --noconfirm --needed $msys2_common_pkg_list
+	elif command -v apt &> /dev/null; then
+		run_as_root apt update
 		if [[ "$server" == true ]]; then
-			sudo apt install -y $apt_common_pkg_list
+			run_as_root apt install -y $apt_common_pkg_list
 		elif [[ "$headless" == false ]]; then
-			sudo apt install -y $apt_common_pkg_list $apt_graphical_pkg_list
+			run_as_root apt install -y $apt_common_pkg_list $apt_graphical_pkg_list
 		else
-			sudo apt install -y $apt_common_pkg_list
+			run_as_root apt install -y $apt_common_pkg_list
 		fi
     elif command -v pacman &> /dev/null; then
 		if [[ "$server" == true ]]; then
-			sudo pacman -Syu --noconfirm $pacman_common_pkg_list
+			run_as_root pacman -Syu --noconfirm $pacman_common_pkg_list
 		elif [[ "$headless" == false ]]; then
-			sudo pacman -S --noconfirm $pacman_common_pkg_list $pacman_graphical_pkg_list
+			run_as_root pacman -S --noconfirm $pacman_common_pkg_list $pacman_graphical_pkg_list
 		else
-			sudo pacman -S --noconfirm $pacman_common_pkg_list
+			run_as_root pacman -S --noconfirm $pacman_common_pkg_list
 		fi
     elif command -v dnf &> /dev/null; then
 		if [[ "$server" == true ]]; then
-			sudo dnf install --skip-unavailable -y $dnf_common_pkg_list
+			run_as_root dnf install --skip-unavailable -y $dnf_common_pkg_list
 		elif [[ "$headless" == false ]]; then
-			sudo dnf install --skip-unavailable -y $dnf_common_pkg_list $dnf_graphical_pkg_list
+			run_as_root dnf install --skip-unavailable -y $dnf_common_pkg_list $dnf_graphical_pkg_list
 		else
-			sudo dnf install --skip-unavailable -y $dnf_common_pkg_list
+			run_as_root dnf install --skip-unavailable -y $dnf_common_pkg_list
 		fi
         if [[ "$headless" == false ]]; then
 		    # enable repos
-				   sudo -qy dnf copr enable lihaohong/yazi
-		    sudo rpm --import https://packages.microsoft.com/keys/microsoft.asc &&
-		    sudo dnf -qy install \
+				   run_as_root dnf -qy copr enable lihaohong/yazi
+		    run_as_root rpm --import https://packages.microsoft.com/keys/microsoft.asc &&
+		    run_as_root dnf -qy install \
 			    "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" \
 			    "https://download1.rpmfusion.org/nonfree/fedora/rpmfusion-nonfree-release-$(rpm -E %fedora).noarch.rpm"
-		    sudo dnf -qy install --nogpgcheck --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' terra-release
-		    echo -e "[code]\nname=Visual Studio Code\nbaseurl=https://packages.microsoft.com/yumrepos/vscode\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\ngpgkey=https://packages.microsoft.com/keys/microsoft.asc" | sudo tee /etc/yum.repos.d/vscode.repo > /dev/null
+		    run_as_root dnf -qy install --nogpgcheck --repofrompath 'terra,https://repos.fyralabs.com/terra$releasever' terra-release
+		    echo -e "[code]\nname=Visual Studio Code\nbaseurl=https://packages.microsoft.com/yumrepos/vscode\nenabled=1\nautorefresh=1\ntype=rpm-md\ngpgcheck=1\ngpgkey=https://packages.microsoft.com/keys/microsoft.asc" | run_as_root tee /etc/yum.repos.d/vscode.repo > /dev/null
 		    # install packages
-		    sudo dnf -qy install espanso-wayland yazi
-		    # sudo dnf -qy install onedrive
-		    sudo dnf -qy install code
+		    run_as_root dnf -qy install espanso-wayland yazi
+		    # run_as_root dnf -qy install onedrive
+		    run_as_root dnf -qy install code
 		    # curl -fsS https://dl.brave.com/install.sh | sh
 		    # enable espanso
-		    sudo setcap "cap_dac_override+p" "$(command -v espanso)"
+		    run_as_root setcap "cap_dac_override+p" "$(command -v espanso)"
 		    espanso service register
         fi
     fi
 }
 
 set_default_shells() {
+	if [[ $msys2 -eq 1 ]]; then
+		# MSYS2 starts its shells from Windows Terminal, not from the shell
+		# recorded in /etc/passwd, and it has no chsh to change it anyway.
+		printf 'Note: MSYS2 has no chsh; start fish from its own terminal profile.\n'
+		return 0
+	fi
+
 	local fish_path
 	fish_path=$(command -v fish)
 
-	sudo chsh -s "$fish_path" "$current_user" || true
-	sudo chsh -s "$fish_path" root || true
+	run_as_root chsh -s "$fish_path" "$current_user" || true
+	run_as_root chsh -s "$fish_path" root || true
 }
 
 selected_package_list() {
 	local common_packages graphical_packages
+	if [[ $msys2 -eq 1 ]]; then
+		# MSYS2 is headless by definition here, so the graphical list is skipped
+		printf '%s\n' "$msys2_common_pkg_list"
+		return 0
+	fi
 	if command -v apt &> /dev/null; then
 		common_packages="$apt_common_pkg_list"
 		graphical_packages="$apt_graphical_pkg_list"
@@ -151,7 +202,9 @@ package_is_installed() {
 	if command -v apt &> /dev/null; then
 		dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'install ok installed'
 	elif command -v pacman &> /dev/null; then
-		pacman -Q "$package" &> /dev/null
+		# -T also accepts a package that is installed under another name and
+		# provides this one (bsdunzip provides unzip on MSYS2).
+		pacman -T "$package" &> /dev/null
 	elif command -v dnf &> /dev/null; then
 		rpm -q "$package" &> /dev/null
 	else
@@ -175,7 +228,7 @@ record_new_packages() {
 }
 
 record_login_shells() {
-	if [[ -e "$shell_state_file" ]]; then
+	if [[ -e "$shell_state_file" || $msys2 -eq 1 ]]; then
 		return 0
 	fi
 
@@ -195,7 +248,7 @@ restore_login_shells() {
 	local account shell
 	while IFS=: read -r account shell; do
 		[[ -n "$account" && -n "$shell" ]] || continue
-		sudo chsh -s "$shell" "$account" || true
+		run_as_root chsh -s "$shell" "$account" || true
 	done < "$shell_state_file"
 	rm -f "$shell_state_file"
 }
@@ -209,11 +262,11 @@ remove_packages() {
 	local packages=()
 	mapfile -t packages < "$package_state_file"
 	if command -v apt &> /dev/null; then
-		sudo apt remove -y "${packages[@]}"
+		run_as_root apt remove -y "${packages[@]}"
 	elif command -v pacman &> /dev/null; then
-		sudo pacman -Rns --noconfirm "${packages[@]}"
+		run_as_root pacman -Rns --noconfirm "${packages[@]}"
 	elif command -v dnf &> /dev/null; then
-		sudo dnf remove -y "${packages[@]}"
+		run_as_root dnf remove -y "${packages[@]}"
 	fi
 	rm -f "$package_state_file"
 }

@@ -21,7 +21,7 @@
 .NOTES
     File Name: msys2_setup.ps1
     Prerequisite: MSYS2 must be installed at C:\msys64
-    Author: AlmostLight
+    Author: almostLight
     License: As-is
 #>
 

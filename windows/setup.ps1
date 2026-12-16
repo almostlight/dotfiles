@@ -1887,16 +1887,24 @@ function Set-DefaultWallpaper {
 function Register-LogonScheduledTasks {
     <#
     .SYNOPSIS
-        Registers the logon scheduled tasks for the startup script and Komorebi watchdog.
+        Registers the logon tasks for the startup launcher and the Komorebi watchdog.
+    .DESCRIPTION
+        The startup task runs the compiled launcher when it is deployed, so no
+        PowerShell has to load before komorebi, whkd, and PowerToys are created.
+        The script stays the fallback so a missing launcher cannot leave the
+        session without a window manager.
     .PARAMETER StartupScript
         Path to the deployed scripts\windows-startup.ps1.
+    .PARAMETER LauncherPath
+        Path to the deployed scripts\windows-startup-launcher.exe.
     .EXAMPLE
         Register-LogonScheduledTasks -StartupScript $StartupScript
     #>
     [CmdletBinding()]
     param (
         [Parameter(Mandatory)]
-        [string]$StartupScript
+        [string]$StartupScript,
+        [string]$LauncherPath = (Join-Path $Script:BasePath 'scripts\windows-startup-launcher.exe')
     )
     $PowerShellPath = Join-Path $Env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
     $TaskPrincipal = New-ScheduledTaskPrincipal `
@@ -1906,11 +1914,18 @@ function Register-LogonScheduledTasks {
     $TaskTrigger = New-ScheduledTaskTrigger -AtLogOn -User "$Env:USERDOMAIN\$Env:USERNAME"
 
     $StartupTaskName = 'Graphical Environment Startup'
-    $TaskAction = New-ScheduledTaskAction `
-        -Execute $PowerShellPath `
-        -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$StartupScript`""
+    if (Test-Path $LauncherPath -PathType Leaf) {
+        $TaskAction = New-ScheduledTaskAction -Execute $LauncherPath
+    } else {
+        Write-SetupLog -Msg "Startup launcher not found at $LauncherPath, registering the startup script instead" -Type 'WARN'
+        $TaskAction = New-ScheduledTaskAction `
+            -Execute $PowerShellPath `
+            -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$StartupScript`""
+    }
     $TaskSettings = New-ScheduledTaskSettingsSet `
         -Priority 0 `
+        -ExecutionTimeLimit ([TimeSpan]::Zero) `
+        -StartWhenAvailable `
         -AllowStartIfOnBatteries `
         -DontStopIfGoingOnBatteries
     Register-ScheduledTask `
@@ -1928,6 +1943,7 @@ function Register-LogonScheduledTasks {
         -Argument "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$StartupScript`" -BarWatchdog"
     $WatchdogTrigger = New-ScheduledTaskTrigger -AtLogOn -User "$Env:USERDOMAIN\$Env:USERNAME"
     $WatchdogSettings = New-ScheduledTaskSettingsSet `
+        -Priority 4 `
         -RestartCount 999 `
         -RestartInterval (New-TimeSpan -Minutes 1) `
         -ExecutionTimeLimit ([TimeSpan]::Zero) `
@@ -1943,6 +1959,65 @@ function Register-LogonScheduledTasks {
         -Force | Out-Null
     Start-ScheduledTask -TaskName $WatchdogTaskName
     Write-SetupLog -Msg 'Configured Komorebi process watchdog task'
+}
+
+function Install-StartupLauncher {
+    <#
+    .SYNOPSIS
+        Compiles scripts\StartupLauncher.cs into the deployed startup launcher.
+    .DESCRIPTION
+        The launcher is the first stage of the logon startup: it creates
+        komorebi, whkd, PowerToys, the bar, and AutoHotkey already at high
+        priority, then hands the rest of the logon to windows-startup.ps1.
+        Compiling it here keeps the repository free of a checked-in binary; the
+        executable is only rebuilt when its source is newer.
+    .PARAMETER SourceFile
+        Path to windows\scripts\StartupLauncher.cs in the dotfiles repository.
+    .PARAMETER TargetFile
+        Path of the deployed executable.
+    .EXAMPLE
+        Install-StartupLauncher -SourceFile (Join-Path $RepoScriptsDir 'StartupLauncher.cs')
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$SourceFile,
+        [string]$TargetFile = (Join-Path $Script:BasePath 'scripts\windows-startup-launcher.exe')
+    )
+    if (-not (Test-Path $SourceFile -PathType Leaf)) {
+        Write-SetupLog -Msg "Startup launcher source not found, skipping: $SourceFile" -Type 'WARN'
+        return
+    }
+    if (Test-Path $TargetFile -PathType Leaf) {
+        $SourceTime = (Get-Item -LiteralPath $SourceFile).LastWriteTimeUtc
+        $TargetTime = (Get-Item -LiteralPath $TargetFile).LastWriteTimeUtc
+        if ($TargetTime -ge $SourceTime) {
+            Write-SetupLog -Msg "Startup launcher is up to date: $TargetFile"
+            return
+        }
+    }
+    New-Item -ItemType Directory -Force -Path (Split-Path $TargetFile) | Out-Null
+    # Add-Type refuses to emit a console application from this session, so the
+    # framework compiler is called directly
+    $Compiler = @(
+        (Join-Path $Env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'),
+        (Join-Path $Env:WINDIR 'Microsoft.NET\Framework\v4.0.30319\csc.exe')
+    ) | Where-Object { Test-Path $_ -PathType Leaf } | Select-Object -First 1
+    if (-not $Compiler) {
+        Write-SetupLog -Msg 'C# compiler not found, skipping the startup launcher' -Type 'WARN'
+        return
+    }
+    Remove-Item -LiteralPath $TargetFile -Force -ErrorAction SilentlyContinue
+    try {
+        $CompilerOutput = & $Compiler /nologo /target:exe /optimize+ "/out:$TargetFile" $SourceFile 2>&1
+        if ($LASTEXITCODE -ne 0 -or -not (Test-Path $TargetFile -PathType Leaf)) {
+            Write-SetupLog -Msg "Could not compile the startup launcher (exit code $LASTEXITCODE): $($CompilerOutput -join ' ')" -Type 'WARN'
+            return
+        }
+        Write-SetupLog -Msg "Compiled startup launcher to $TargetFile" -Type 'SUCCESS'
+    } catch {
+        Write-SetupLog -Msg "Could not compile the startup launcher: $($_.Exception.Message)" -Type 'WARN'
+    }
 }
 
 function Add-StartupFolderShortcuts {
@@ -2042,6 +2117,7 @@ function Deploy-HomeConfiguration {
     $StartupFolder = Join-Path $Env:ProgramData 'Microsoft\Windows\Start Menu\Programs\Startup'
     Remove-Item (Join-Path $StartupFolder '01-startup.lnk') -Force -ErrorAction SilentlyContinue
 
+    Install-StartupLauncher -SourceFile (Join-Path $RepoScriptsDir 'StartupLauncher.cs')
     Register-LogonScheduledTasks -StartupScript $StartupScript
     Add-StartupFolderShortcuts
 }
@@ -2062,6 +2138,57 @@ function Enable-RemoteDesktop {
     Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server' `
         -Name 'fDenyTSConnections' -Value 0
     Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'
+}
+
+function Add-StartupDefenderExclusions {
+    <#
+    .SYNOPSIS
+        Excludes the logon startup programs from Defender scanning.
+    .DESCRIPTION
+        Real-time scanning of the komorebi, whkd, PowerToys, and AutoHotkey
+        binaries and of their module loads is the largest cost left in the logon
+        path once PowerShell is out of it. Exclusions are skipped when the
+        Defender cmdlets are unavailable or Tamper Protection refuses them.
+    .EXAMPLE
+        Add-StartupDefenderExclusions
+    #>
+    [CmdletBinding()]
+    param ()
+    if (-not (Get-Command Add-MpPreference -ErrorAction SilentlyContinue)) {
+        Write-SetupLog -Msg 'Defender cmdlets are unavailable, skipping startup exclusions' -Type 'WARN'
+        return
+    }
+
+    $Existing = @()
+    try {
+        $Existing = @((Get-MpPreference -ErrorAction Stop).ExclusionPath)
+    } catch {
+        Write-SetupLog -Msg "Could not read Defender exclusions: $($_.Exception.Message)" -Type 'WARN'
+        return
+    }
+
+    $Paths = @(
+        (Join-Path ${env:ProgramFiles} 'komorebi\bin'),
+        (Join-Path ${env:ProgramFiles} 'whkd\bin'),
+        (Join-Path ${env:ProgramFiles} 'AutoHotkey'),
+        (Join-Path $Env:LOCALAPPDATA 'PowerToys'),
+        (Join-Path $Script:BasePath 'scripts')
+    )
+    foreach ($Path in $Paths) {
+        if (-not (Test-Path -LiteralPath $Path -PathType Container)) {
+            Write-SetupLog -Msg "Defender exclusion skipped, path does not exist: $Path" -Type 'WARN'
+            continue
+        }
+        if ($Existing -contains $Path) {
+            continue
+        }
+        try {
+            Add-MpPreference -ExclusionPath $Path -ErrorAction Stop
+            Write-SetupLog -Msg "Excluded from Defender scanning: $Path"
+        } catch {
+            Write-SetupLog -Msg "Could not add the Defender exclusion for $Path`: $($_.Exception.Message)" -Type 'WARN'
+        }
+    }
 }
 
 function Set-DesktopUiSettings {
@@ -2698,6 +2825,23 @@ function Invoke-FinalVerification {
             }
         }
         @{
+            Name = 'Startup launcher compiled'
+            Test = {
+                Test-Path (Join-Path $Script:BasePath 'scripts\windows-startup-launcher.exe') -PathType Leaf
+            }
+        }
+        @{
+            Name = 'Graphical startup task runs the launcher'
+            Test = {
+                try {
+                    $Action = (Get-ScheduledTask -TaskName 'Graphical Environment Startup' -ErrorAction Stop).Actions[0]
+                    return $Action.Execute -like '*windows-startup-launcher.exe'
+                } catch {
+                    return $False
+                }
+            }
+        }
+        @{
             Name = 'Komorebi watchdog task registered'
             Test = {
                 $Null -ne (Get-ScheduledTask -TaskName 'Komorebi Process Watchdog' -ErrorAction Stop)
@@ -3005,6 +3149,7 @@ try {
 
     Write-Phase -Name 'System and desktop settings'
     Invoke-Step -Name 'rdp' -ScriptBlock { Enable-RemoteDesktop }
+    Invoke-Step -Name 'defender-exclusions' -ScriptBlock { Add-StartupDefenderExclusions }
     Invoke-Step -Name 'ui-and-komorebi-hotkeys' -ScriptBlock { Set-DesktopUiSettings }
     Invoke-Step -Name 'unpin-taskbar' -ScriptBlock { Clear-TaskbarPins }
     Invoke-Step -Name 'keyboard' -ScriptBlock { Set-PolishKeyboardLayout }

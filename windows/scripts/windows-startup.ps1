@@ -2,6 +2,11 @@ param(
     [switch]$BarWatchdog
 )
 
+# Second stage of the logon startup. windows-startup-launcher.exe has already
+# created komorebi, whkd, PowerToys, the bar, and AutoHotkey at high priority by
+# the time this runs; everything here is the idempotent remainder, so running
+# the script on its own still brings the desktop up.
+
 $ErrorActionPreference = "Stop"
 
 $BasePath = [Environment]::GetFolderPath("UserProfile")
@@ -10,6 +15,7 @@ $ProgramFiles = ${env:ProgramFiles}
 $komorebic = Join-Path $ProgramFiles "komorebi\bin\komorebic.exe"
 $autoHotkey = Join-Path $ProgramFiles "AutoHotkey\v2\AutoHotkey.exe"
 $powerToys = Join-Path $env:LOCALAPPDATA "PowerToys\PowerToys.exe"
+$launcher = Join-Path $BasePath "scripts\windows-startup-launcher.exe"
 $processPriority = [Diagnostics.ProcessPriorityClass]::High
 
 function Test-DisplayDuplication {
@@ -43,14 +49,39 @@ if ($BarWatchdog) {
 
         while ($true) {
             if (-not (Get-Process -Name "komorebi" -ErrorAction SilentlyContinue)) {
-                try {
-                    Start-Process $komorebic `
-                        -ArgumentList @("start", "--whkd") `
-                        -WorkingDirectory $BasePath `
-                        -WindowStyle Hidden `
-                        -ErrorAction Stop
-                } catch {
-                    Write-Error "Could not start komorebi: $($_.Exception.Message)"
+                if (Test-Path $launcher -PathType Leaf) {
+                    # Creates komorebi and whkd in parallel at high priority and
+                    # skips whichever of them is already running
+                    try {
+                        & $launcher komorebi whkd
+                    } catch {
+                        Write-Warning "Could not start komorebi from the launcher: $($_.Exception.Message)"
+                    }
+                } else {
+                    try {
+                        Start-Process $komorebic `
+                            -ArgumentList @("start", "--whkd") `
+                            -WorkingDirectory $BasePath `
+                            -WindowStyle Hidden `
+                            -ErrorAction Stop
+                    } catch {
+                        Write-Error "Could not start komorebi: $($_.Exception.Message)"
+                    }
+                }
+            }
+
+            # Exactly one whkd: a duplicate fires every hotkey twice, and a whkd
+            # left behind by a previous komorebi only idles next to the new one
+            $whkdProcesses = @(Get-Process -Name "whkd" -ErrorAction SilentlyContinue | Sort-Object Id)
+            if ($whkdProcesses) {
+                $keepWhkd = if (Get-Process -Name "komorebi" -ErrorAction SilentlyContinue) { 1 } else { 0 }
+                foreach ($extra in ($whkdProcesses | Select-Object -Skip $keepWhkd)) {
+                    try {
+                        Stop-Process -Id $extra.Id -Force -ErrorAction Stop
+                        Write-Warning "Stopped extra whkd (PID $($extra.Id))"
+                    } catch {
+                        Write-Error "Could not stop extra whkd PID $($extra.Id): $($_.Exception.Message)"
+                    }
                 }
             }
 
@@ -112,12 +143,17 @@ function Set-StartupProcessPriority {
         [string[]]$Names
     )
 
+    # A priority that cannot be raised must not take the rest of the logon down
     foreach ($process in (Get-Process -Name $Names -ErrorAction SilentlyContinue)) {
-        $process.PriorityClass = $processPriority
+        try {
+            $process.PriorityClass = $processPriority
+        } catch {
+            Write-Warning "Could not set priority for $($process.ProcessName): $($_.Exception.Message)"
+        }
     }
 }
 
-Set-StartupProcessPriority @("komorebi", "whkd")
+Set-StartupProcessPriority @("komorebi", "whkd", "komorebi-bar")
 
 $powerToysProcesses = Get-Process -Name "PowerToys" -ErrorAction SilentlyContinue
 if (-not $powerToysProcesses) {
@@ -130,6 +166,8 @@ if (-not $powerToysProcesses) {
             -ErrorAction Stop
     }
 }
+
+Set-StartupProcessPriority "PowerToys"
 
 $masterScript = Join-Path $BasePath "scripts\autohotkey\master.ahk"
 $masterScriptRunning = Get-CimInstance Win32_Process -Filter "Name LIKE 'AutoHotkey%'" |

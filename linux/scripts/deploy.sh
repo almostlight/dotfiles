@@ -1,6 +1,14 @@
 #!/bin/bash
 set -Eeuo pipefail
 
+# MSYS2 runs on Windows: it has no systemd, no sudo and no Linux desktop. The
+# symlinking below works unchanged, so only the graphical overlay and the
+# root-owned services are skipped there.
+msys2=0
+case "$(uname -s)" in
+	MINGW*|MSYS*|CYGWIN*) msys2=1 ;;
+esac
+
 # Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -34,6 +42,12 @@ common_config_source="$common_home_source/.config"
 # Linux-only overlay, layered on top of the shared configuration
 linux_config_source="$repo_root/linux/home/.config/graphical"
 today=$(date -I)
+
+# MSYS2 has no sway, waybar or Plasma; the overlay and the themes it feeds
+# would only add dangling links, so treat it like a headless install.
+if [[ $msys2 -eq 1 ]]; then
+    export DOTFILES_HEADLESS=true
+fi
 
 for source_dir in "$common_home_source" "$common_config_source"; do
     if [[ ! -d "$source_dir" ]]; then
@@ -270,7 +284,9 @@ remove_windows_terminal_theme() {
 }
 
 if [[ "${1:-}" == --uninstall ]]; then
-    systemctl --user disable --now spotifyd.service espanso.service 2>/dev/null || true
+    if [[ $msys2 -eq 0 ]]; then
+        systemctl --user disable --now spotifyd.service espanso.service 2>/dev/null || true
+    fi
     unlink_configs
     if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
         unlink_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/desktoptheme" "$HOME/.local/share/plasma/desktoptheme"
@@ -281,7 +297,9 @@ if [[ "${1:-}" == --uninstall ]]; then
         remove_vscode_theme
         remove_windows_terminal_theme
     fi
-    sudo rm -f /usr/bin/spotifyd
+    if [[ $msys2 -eq 0 ]]; then
+        sudo rm -f /usr/bin/spotifyd
+    fi
     restore_latest_backup
     log_success "Dotfiles configuration removed and latest backup restored"
     exit 0
@@ -353,25 +371,31 @@ if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
     fi
 fi
 # System configuration
-if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-    systemctl --user enable spotifyd.service
-    systemctl --user enable espanso.service
-fi
-log_info "Setting up Tailscale"
-sudo systemctl enable --now tailscaled.service
-sudo tailscale set --operator=$USER && \
-	log_success "Tailscale setup complete"
-sudo systemctl enable --now systemd-timesyncd.service
-sudo cp "$script_dir/pol.traineddata" /usr/share/tesseract/tessdata/
-
-sudo systemctl daemon-reload
-if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-    if command -v xhost >/dev/null 2>&1; then
-        sudo xhost +SI:localuser:root
-    else
-        log_info "xhost not installed (Wayland-only setup?) — skipping"
+if [[ $msys2 -eq 1 ]]; then
+    # No systemd, no sudo and no tesseract data directory under MSYS2; the
+    # Windows tools that need pol.traineddata are installed by setup.ps1.
+    log_info "MSYS2: skipping services, Tailscale and the tesseract data install"
+else
+    if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
+        systemctl --user enable spotifyd.service
+        systemctl --user enable espanso.service
     fi
-    systemctl --user daemon-reload
+    log_info "Setting up Tailscale"
+    sudo systemctl enable --now tailscaled.service
+    sudo tailscale set --operator=$USER && \
+        log_success "Tailscale setup complete"
+    sudo systemctl enable --now systemd-timesyncd.service
+    sudo cp "$script_dir/pol.traineddata" /usr/share/tesseract/tessdata/
+
+    sudo systemctl daemon-reload
+    if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
+        if command -v xhost >/dev/null 2>&1; then
+            sudo xhost +SI:localuser:root
+        else
+            log_info "xhost not installed (Wayland-only setup?) — skipping"
+        fi
+        systemctl --user daemon-reload
+    fi
 fi
 log_info "Setup completed successfully"
 # logout to apply changes
