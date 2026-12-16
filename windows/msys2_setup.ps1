@@ -66,6 +66,12 @@ if ($WhatIf) {
 }
 
 Write-SetupLog -Msg 'Starting MSYS2 configuration' -Type 'INFO'
+
+# Run directly from an MSYS2 shell, this process inherits a block that lists the
+# same variable twice in different case, which breaks the pacman Start-Process
+# calls the same way it breaks setup.ps1
+Repair-EnvironmentBlock
+
 # --- Helper function to clean stale pacman lock files ---
 function Clear-StalePacmanLock {
     param (

@@ -74,8 +74,8 @@ if type -q trash-put
     alias rm="trash-put"
     alias rmdir="trash-put"
 end
-if type -q ranger
-    alias r="ranger"
+if type -q lf
+    alias r="lf"
 end
 if type -q thefuck
     alias fuck="thefuck"

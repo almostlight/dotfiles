@@ -257,6 +257,11 @@ if ($SetupFunctionsPath -like (Join-Path $Env:TEMP 'SetupFunctions-*.ps1')) {
     Remove-Item $SetupFunctionsPath -Force -ErrorAction SilentlyContinue
 }
 
+# A block inherited from an MSYS2 or Cygwin shell can list the same variable
+# twice with different casing (TMP and tmp), which makes every Start-Process
+# below throw while it copies the environment into the child process
+Repair-EnvironmentBlock
+
 # A piped script has no file of its own, so the background steps cannot
 # relaunch it in child processes: run a downloaded copy instead
 if (-not $WhatIf -and -not $RunStep -and -not $PSCommandPath) {
@@ -1294,6 +1299,19 @@ function Copy-HomeConfigFiles {
         Write-SetupLog -Msg "Deployed shared configuration from $CommonConfigDir"
     } else {
         Write-SetupLog -Msg "Shared configuration not found, skipping: $CommonConfigDir" -Type 'WARN'
+    }
+
+    # lf resolves its config directory through os.UserConfigDir, which is
+    # %APPDATA% on Windows rather than ~/.config, so the shared lfrc reaches the
+    # MSYS2 build through a link there
+    $LfConfigDir = Join-Path $CommonConfigDir 'lf'
+    $LfAppDataDir = Join-Path $Env:APPDATA 'lf'
+    if (Test-Path -LiteralPath $LfConfigDir -PathType Container) {
+        try {
+            Set-SymbolicLink -Source $LfConfigDir -Target $LfAppDataDir
+        } catch {
+            Write-SetupLog -Msg ('Failed to create symlink for {0} -> {1}: {2}' -f $LfConfigDir, $LfAppDataDir, $_.Exception.Message) -Type 'WARN'
+        }
     }
 
     foreach ($SharedItem in @('.vimrc', '.ideavimrc', '.vim')) {

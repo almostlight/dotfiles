@@ -42,6 +42,23 @@ namespace WindowsSetup {
 '@
 }
 
+# P/Invoke helper for walking the raw environment block of this process
+if (-not ('WindowsSetup.EnvironmentNative' -as [type])) {
+    Add-Type @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace WindowsSetup {
+    public static class EnvironmentNative {
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern IntPtr GetEnvironmentStringsW();
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        public static extern bool FreeEnvironmentStringsW(IntPtr block);
+    }
+}
+'@
+}
+
 #region Logging and flow control
 
 function Write-SetupLog {
@@ -426,6 +443,100 @@ function Get-LatestGitHubAsset {
 #endregion
 
 #region System helpers
+
+function Repair-EnvironmentBlock {
+    <#
+    .SYNOPSIS
+        Merges environment variables that this process holds twice in different case.
+    .DESCRIPTION
+        Windows compares variable names case-insensitively, but a block inherited
+        from an MSYS2 or Cygwin shell can still list the same name twice (TMP and
+        tmp). Start-Process copies the environment into a case-insensitive table
+        and throws 'Item has already been added' on such a block, which makes every
+        child process - relaunch, elevated run, background step - fail. This keeps
+        one entry per name, preferring the upper-case spelling, and logs what it
+        merged. A block without duplicates is left untouched.
+    .EXAMPLE
+        Repair-EnvironmentBlock
+    #>
+    [CmdletBinding()]
+    param ()
+    # A normal block enumerates without errors and needs no repair
+    try {
+        $Null = [Environment]::GetEnvironmentVariables()
+        return
+    } catch {
+    }
+
+    $Block = [WindowsSetup.EnvironmentNative]::GetEnvironmentStringsW()
+    if ($Block -eq [IntPtr]::Zero) {
+        return
+    }
+    $Entries = @()
+    try {
+        $Cursor = $Block
+        while ($True) {
+            $Entry = [System.Runtime.InteropServices.Marshal]::PtrToStringUni($Cursor)
+            if (-not $Entry) {
+                break
+            }
+            $Entries += $Entry
+            # Entries are null-terminated UTF-16 strings, so skip two bytes per character
+            $Cursor = [IntPtr]::Add($Cursor, 2 * ($Entry.Length + 1))
+        }
+    } finally {
+        [void][WindowsSetup.EnvironmentNative]::FreeEnvironmentStringsW($Block)
+    }
+
+    # Group by name, ignoring case, so duplicated spellings land in one group
+    $Groups = @{}
+    foreach ($Entry in $Entries) {
+        $Separator = $Entry.IndexOf('=')
+        if ($Separator -lt 1) {
+            continue    # the '=C:=C:\...' current-directory entries carry no name
+        }
+        $Name = $Entry.Substring(0, $Separator)
+        if ($Groups.ContainsKey($Name)) {
+            $Groups[$Name] += @($Entry)
+        } else {
+            $Groups[$Name] = @($Entry)
+        }
+    }
+
+    $Merged = @()
+    foreach ($Name in @($Groups.Keys)) {
+        $Variants = @($Groups[$Name])
+        if ($Variants.Count -lt 2) {
+            continue
+        }
+        $Chosen = $Variants[0]
+        foreach ($Variant in $Variants) {
+            $VariantName = $Variant.Substring(0, $Variant.IndexOf('='))
+            if ($VariantName -ceq $VariantName.ToUpperInvariant()) {
+                $Chosen = $Variant
+                break
+            }
+        }
+        $ChosenName = $Chosen.Substring(0, $Chosen.IndexOf('='))
+        $ChosenValue = $Chosen.Substring($Chosen.IndexOf('=') + 1)
+        # Deleting a name removes one spelling; drop every variant, then re-add one
+        foreach ($Variant in $Variants) {
+            [Environment]::SetEnvironmentVariable($ChosenName, $null)
+        }
+        [Environment]::SetEnvironmentVariable($ChosenName, $ChosenValue)
+        $Merged += $Name
+    }
+
+    if ($Merged.Count -eq 0) {
+        return
+    }
+    Write-SetupLog -Msg "Merged duplicate environment variable(s) $(($Merged | Sort-Object) -join ', ') so child processes can inherit the environment" -Type 'WARN'
+    try {
+        $Null = [Environment]::GetEnvironmentVariables()
+    } catch {
+        Write-SetupLog -Msg "The environment block still cannot be enumerated: $($_.Exception.Message)" -Type 'WARN'
+    }
+}
 
 function Restart-ExplorerShell {
     <#

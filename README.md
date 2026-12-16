@@ -2,7 +2,7 @@
 
 | Path | Contents |
 | --- | --- |
-| `common/home/` | Home configuration shared by both systems: `.config/` (fish, fastfetch, lightvim, ranger), `.vimrc`, `.ideavimrc`, and `.vim/` |
+| `common/home/` | Home configuration shared by both systems: `.config/` (fish, fastfetch, lightvim, lf), `.vimrc`, `.ideavimrc`, and `.vim/` |
 | `common/themes/` | Desktop themes and icons (Git submodule) |
 | `linux/home/.config/graphical/` | Linux-only graphical configuration, layered on top of `common/home/.config/` |
 | `linux/full.sh` | Full Linux installer: packages, clone, deploy |
@@ -81,8 +81,8 @@ Both installers work inside MSYS2 and detect it from `uname -s` (`MSYS*`,
 - `full.sh` installs `windows/msys-packages.txt` — the same list
   `msys2_setup.ps1` installs — and skips the graphical set. Because the list
   ships in the repository, it installs `git`, clones (or pulls) first, and then
-  installs the rest from the clone. `ranger`, `trash-cli` and `tailscale` stay
-  disabled in that file: MSYS2 packages none of them.
+  installs the rest from the clone. `trash-cli` and `tailscale` stay disabled in
+  that file: MSYS2 packages neither of them.
 - Neither script asks the headless/server questions on MSYS2, and neither changes
   the login shell: MSYS2 starts its shells from the terminal profile, so start
   `fish` from its own profile.
@@ -236,6 +236,8 @@ Phases run in order:
   `common\home\.config` is symlinked into `%USERPROFILE%\.config`, and
   `.vimrc`, `.ideavimrc`, and `.vim` are symlinked into `%USERPROFILE%`.
   Windows-specific files above therefore take precedence on name clashes.
+  `.config\lf` is linked to `%APPDATA%\lf` as well, because the MSYS2 `lf` build
+  reads its config from the Windows user config directory, not from `.config`.
 - `scripts\windows-startup.ps1` is copied instead of linked: the copy staged by
   the elevated relaunch takes precedence over the repository copy, so local
   edits win.
@@ -471,6 +473,20 @@ No antivirus exclusions are added.
 ```powershell
 Set-ExecutionPolicy -ExecutionPolicy Bypass -Scope Process
 ```
+
+### `Item has already been added` warnings
+
+```
+[WARN] Could not run the downloaded setup script: Item has already been added.
+Key in dictionary: 'TMP'  Key being added: 'tmp'
+```
+
+The shell that started PowerShell holds the same variable twice in different
+case, which shells inherited from MSYS2 or Cygwin do (a `TEMP` of
+`C:\msys64\tmp` points at one). Windows compares names case-insensitively, so
+starting any child process fails. The setup merges the duplicates at startup and
+logs a `WARN` naming them, then continues normally. If the warning persists,
+start PowerShell outside the MSYS2 environment and re-run.
 
 ### Installation failures
 

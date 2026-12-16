@@ -1,11 +1,11 @@
 #!/bin/bash
 set -Eeuo pipefail
 
-apt_common_pkg_list="git curl jq tailscale vim ranger unzip openssh-server build-essential fastfetch trash-cli tesseract-ocr wget fish"
+apt_common_pkg_list="git curl jq tailscale vim lf unzip openssh-server build-essential fastfetch trash-cli tesseract-ocr wget fish"
 apt_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fonts-firacode"
-pacman_common_pkg_list="git curl jq tailscale vim ranger unzip openssh base-devel fastfetch trash-cli tesseract wget fish"
+pacman_common_pkg_list="git curl jq tailscale vim lf unzip openssh base-devel fastfetch trash-cli tesseract wget fish"
 pacman_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fira-code-fonts"
-dnf_common_pkg_list="git curl jq tailscale vim ranger unzip openssh base-devel fastfetch trash-cli tesseract wget fish"
+dnf_common_pkg_list="git curl jq tailscale vim lf unzip openssh base-devel fastfetch trash-cli tesseract wget fish"
 dnf_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fira-code-fonts"
 # The MSYS2 packages live in windows/msys-packages.txt, which the Windows setup
 # also installs. That file ships in the repository, so MSYS2 clones first and
@@ -144,6 +144,9 @@ install_packages() {
 			run_as_root pacman -S --noconfirm $pacman_common_pkg_list
 		fi
     elif command -v dnf &> /dev/null; then
+		# lf is not in the Fedora repositories; it comes from lsevcik's COPR
+		run_as_root dnf -qy copr enable lsevcik/lf ||
+			printf 'Could not enable the lf COPR; lf will be skipped.\n' >&2
 		if [[ "$server" == true ]]; then
 			run_as_root dnf install --skip-unavailable -y $dnf_common_pkg_list
 		elif [[ "$headless" == false ]]; then
