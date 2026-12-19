@@ -1,0 +1,14 @@
+# Line endings are pinned so a Windows checkout stays runnable. With
+# core.autocrlf=true git writes CRLF into every text file it touches, which
+# breaks the interpreter line of a shell script and shows whole-file diffs for
+# files that did not really change.
+
+# Consumed by bash, fish and the desktop tools on Linux and MSYS2
+* text=auto eol=lf
+
+# Consumed by Windows PowerShell and the C# compiler next to it
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.cs text eol=crlf
+*.txt text eol=crlf

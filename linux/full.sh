@@ -97,6 +97,7 @@ fi
 if [[ $msys2 -eq 1 ]]; then
 	headless=true
 	server=false
+	printf 'Detected MSYS2: installing the headless configuration.\n'
 elif [[ $wsl -eq 1 ]]; then
 	# Detected, not asked about: WSL has no desktop session to configure - the
 	# client decides that with its .wslconfig - and the server question only

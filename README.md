@@ -69,7 +69,8 @@ Review the files under `common/home/` and `linux/home/.config/graphical/` and
 adapt as you see fit, then run `./linux/scripts/deploy.sh` to symlink the
 configuration into your home directory.
 
-`deploy.sh` backs up anything it replaces to `~/.backup/<date>/` before linking,
+`deploy.sh` moves anything it replaces to `~/.backup/<date>_<time>/` before
+linking — one directory per run, so repeated runs keep every earlier copy —
 moves the `common/themes` submodule to the newest commit of its remote before
 linking theme assets (so the commit pinned here does not decide which themes get
 deployed), installs spotifyd and the tesseract data, and enables the desktop

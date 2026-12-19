@@ -53,12 +53,22 @@ common_home_source="$repo_root/common/home"
 common_config_source="$common_home_source/.config"
 # Linux-only overlay, layered on top of the shared configuration
 linux_config_source="$repo_root/linux/home/.config/graphical"
-today=$(date -I)
+# One backup directory per run. A date alone is not enough: a second run in the
+# same day wrote its copy inside the first one's, and cp then failed trying to
+# replace a file with a directory.
+backup_stamp=$(date +%Y-%m-%d_%H-%M-%S)
+backup_root="$HOME/.backup/$backup_stamp"
+backup_suffix=1
+while [[ -e "$backup_root" ]]; do
+    backup_root="$HOME/.backup/${backup_stamp}_$backup_suffix"
+    backup_suffix=$((backup_suffix + 1))
+done
 
 # MSYS2 has no sway, waybar or Plasma; the overlay and the themes it feeds
 # would only add dangling links, so treat it like a headless install.
 if [[ $msys2 -eq 1 ]]; then
     export DOTFILES_HEADLESS=true
+    log_info "MSYS2 detected - deploying the headless configuration"
 elif [[ $wsl -eq 1 ]]; then
     # WSLg carries single clients, but there is no session to run sway, waybar or
     # Plasma in, so the graphical overlay would only add dangling links.
@@ -89,14 +99,20 @@ link_item() {
         return 0
     fi
     # Backup existing file/directory
+    local backup_path=""
     if [[ -e "$target" || -L "$target" ]]; then
-        # Create backup path that includes the item name
-        local relative_path="${target#$HOME/}"
-        local backup_path="$HOME/.backup/$today/${relative_path}"
+        # The path below the per-run backup root mirrors the target, so an item
+        # name keeps its meaning in the backup
+        backup_path="$backup_root/${target#"$HOME"/}"
 
         mkdir -p "$(dirname "$backup_path")"
         log_info "Backing up existing $itemname to $backup_path"
-        cp -a -- "$target" "$backup_path"
+        # Moved, not copied: the path cannot collide now, and a copy would have to
+        # be deleted below anyway, leaving a window where both copies exist
+        if ! mv -- "$target" "$backup_path"; then
+            log_error "Could not move the existing $itemname out of the way" >&2
+            return 1
+        fi
     fi
     # Remove existing item before creating symlink
     rm -rf "$target"
@@ -107,6 +123,11 @@ link_item() {
         log_success "$itemname linked successfully to $target"
     else
         log_error "Failed to link $itemname" >&2
+        # Put the original back rather than leave the user without a config
+        if [[ -n "$backup_path" && ! -e "$target" && ! -L "$target" ]]; then
+            mv -- "$backup_path" "$target" &&
+                log_warn "Restored the original $itemname from $backup_path"
+        fi
         return 1
     fi
 }
@@ -231,13 +252,13 @@ deploy_windows_terminal_theme() {
         log_warn "jq not installed — skipping Windows Terminal scheme merge"
         return 0
     fi
-    cp -a "$settings" "$settings.bak.$today"
+    cp -a "$settings" "$settings.bak.$backup_stamp"
     tmp=$(mktemp)
     if jq --slurpfile pal "$scheme_file" \
         '.schemes = (((.schemes // []) | map(select(((.name // "") | startswith("Navy Gold")) | not))) + $pal[0])' \
         "$settings" > "$tmp" 2>/dev/null; then
         mv "$tmp" "$settings"
-        log_success "Navy Gold scheme added to Windows Terminal (backup: $settings.bak.$today)"
+        log_success "Navy Gold scheme added to Windows Terminal (backup: $settings.bak.$backup_stamp)"
     else
         rm -f "$tmp"
         log_warn "settings.json is not plain JSON (comments?) — add the scheme manually from $scheme_file"
