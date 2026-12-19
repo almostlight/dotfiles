@@ -3255,9 +3255,13 @@ try {
 }
 
 if (-not $WhatIf) {
+    # The window closes as soon as this script exits, so the outcome has to be
+    # written into the log as well as printed
+    $Outcome = if ($Script:HadErrors) { 'FAILURE' } else { 'SUCCESS' }
+    Write-SetupLog -Msg "Setup finished: $Outcome (exit code $(if ($Script:HadErrors) { 1 } else { 0 }))" -Type $(if ($Script:HadErrors) { 'ERROR' } else { 'SUCCESS' }) -WhatIf:$False
     Write-Host "Setup log: $Script:LogPath"
-    if (Test-Path $Script:LogPath) {
-        Start-Process notepad.exe -ArgumentList $Script:LogPath
+    if (-not (Open-SetupLog -Path $Script:LogPath)) {
+        Write-Host "Could not open the log automatically; it is at $Script:LogPath"
     }
     exit $(if ($Script:HadErrors) { 1 } else { 0 })
 }

@@ -408,8 +408,16 @@ git -C "$env:USERPROFILE\.config\dotfiles_by_almostlight" pull
 
 Every Windows run writes `%USERPROFILE%\scripts\setup.<timestamp>.log` with
 timestamps and `INFO`/`WARN`/`ERROR`/`SUCCESS` levels. Background steps log to
-`setup.<timestamp>.<step>.log` beside it. The log is opened in Notepad when the
-run finishes:
+`setup.<timestamp>.<step>.log` beside it. The last line the main log always
+carries is `Setup finished: SUCCESS` or `Setup finished: FAILURE (exit code 1)`,
+so the outcome survives the window closing.
+
+The log is then opened for you. Because the setup runs elevated and the Windows
+11 Notepad is a packaged app, which a high-integrity process cannot activate, an
+editor that is not packaged (VS Code, when installed) is tried first while
+elevated; otherwise the file is handed to the shell so your own `.log`
+association applies. If neither starts, Explorer opens with the file selected.
+The path is always printed as well:
 
 ```powershell
 notepad "$env:USERPROFILE\scripts\setup.<timestamp>.log"

@@ -559,6 +559,66 @@ function Restart-ExplorerShell {
         -ErrorAction Stop | Out-Null
 }
 
+function Open-SetupLog {
+    <#
+    .SYNOPSIS
+        Opens a log file for the user, preferring Notepad.
+    .DESCRIPTION
+        The setup runs elevated, and on Windows 11 'notepad.exe' activates the
+        packaged Notepad, which a high-integrity process cannot activate - that
+        is why nothing opened. An editor that is not packaged is therefore tried
+        first while elevated, the shell association is used when not, and the
+        file is finally revealed in Explorer so it is one double-click away.
+        Returns $True when one of those started.
+    .PARAMETER Path
+        Log file to open.
+    .EXAMPLE
+        if (-not (Open-SetupLog -Path $Script:LogPath)) { Write-Host $Script:LogPath }
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-SetupLog -Msg "Log file to open does not exist: $Path" -Type 'WARN'
+        return $False
+    }
+    $Principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    $Elevated = $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $Candidates = @()
+    if ($Elevated) {
+        $Code = (Get-Command code.cmd -ErrorAction SilentlyContinue).Source
+        if ($Code) {
+            $Candidates += $Code
+        }
+        $Candidates += (Join-Path $Env:WINDIR 'System32\notepad.exe')
+    }
+    # The shell resolves the user's association, which is the right thing to do
+    # whenever the caller is not restricted
+    $Candidates += $Path
+    foreach ($Candidate in $Candidates) {
+        if (-not (Test-Path -LiteralPath $Candidate -PathType Leaf)) {
+            continue
+        }
+        try {
+            Start-Process -FilePath $Candidate -ArgumentList "`"$Path`"" -ErrorAction Stop | Out-Null
+            Write-SetupLog -Msg "Opened the log with $Candidate"
+            return $True
+        } catch {
+            Write-SetupLog -Msg "Could not open the log with $Candidate`: $($_.Exception.Message)" -Type 'WARN'
+        }
+    }
+    try {
+        Start-Process -FilePath (Join-Path $Env:WINDIR 'explorer.exe') -ArgumentList "/select,`"$Path`"" -ErrorAction Stop | Out-Null
+        Write-SetupLog -Msg "Could not start an editor; selected the log in Explorer instead: $Path" -Type 'WARN'
+        return $True
+    } catch {
+        Write-SetupLog -Msg "Could not even select $Path in Explorer: $($_.Exception.Message)" -Type 'WARN'
+    }
+    return $False
+}
+
 function Set-SymbolicLink {
     <#
     .SYNOPSIS
