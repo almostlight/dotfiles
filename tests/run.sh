@@ -91,6 +91,14 @@ else
     fail "link and backup sandbox"
 fi
 
+echo "== deploy.sh link and unlink round trip =="
+if output=$(bash tests/link-unlink.sh 2>&1); then
+    printf '%s\n' "$output"
+else
+    printf '%s\n' "$output"
+    fail "link and unlink round trip"
+fi
+
 echo "== setup.ps1 -WhatIf step sequence =="
 case "$(uname -s)" in
     MINGW*|MSYS*|CYGWIN*) on_windows=1 ;;

@@ -89,12 +89,20 @@ if [[ "${DOTFILES_HEADLESS:-false}" != true && ! -d "$linux_config_source" ]]; t
 fi
 
 
+# True when the target already is a link to exactly this source. The installer
+# and the uninstaller both need the test, so it lives in one place.
+is_own_link() {
+    local target="$1"
+    local source="$2"
+    [[ -L "$target" ]] && [[ "$(readlink -f "$target")" == "$(readlink -f "$source")" ]]
+}
+
 link_item() {
     local source_item="$1"
     local target="$2"
     local itemname
     itemname=$(basename "$source_item")
-    if [[ -L "$target" ]] && [[ "$(readlink -f "$target")" == "$(readlink -f "$source_item")" ]]; then
+    if is_own_link "$target" "$source_item"; then
         log_info "$itemname is already linked at $target"
         return 0
     fi
@@ -134,47 +142,34 @@ link_item() {
 
 
 link_directory_contents() {
-    local source_dir="$1"
-    local target_base="$2"
-    
-    if [[ ! -d "$source_dir" ]]; then
+    manage_directory_contents link "$@"
+}
+
+# Walks one source tree and either links every entry into the target or removes
+# the links it owns. Both directions share the walk, so the uninstaller cannot
+# drift away from the installer.
+manage_directory_contents() {
+    local action="$1"
+    local source_dir="$2"
+    local target_base="$3"
+
+    if [[ "$action" != unlink && ! -d "$source_dir" ]]; then
         log_error "Source directory not found: $source_dir" >&2
         return 1
     fi
-    # Enable dotglob to include dotfiles
-        local old_shopt
+    local old_shopt item itemname target
     old_shopt=$(shopt -p dotglob nullglob 2>/dev/null || true)
     shopt -s dotglob nullglob
-    # Ensure target base directory exists
     mkdir -p "$target_base"
-    # Ensure backup directory exists
-    mkdir -p "$HOME/.backup"
-    
+
     for item in "$source_dir"/*; do
         [[ -e "$item" ]] || continue
-
-        local itemname
         itemname=$(basename "$item")
         [[ "$itemname" == ".git" ]] && continue
-        local target="$(realpath -m "$target_base")/$itemname"
-
-        link_item "$item" "$target"
-    done
-    # Restore original shopt settings if they existed
-    eval "$old_shopt" 2>/dev/null || true
-}
-
-unlink_directory_contents() {
-    local source_dir="$1"
-    local target_base="$2"
-
-        local old_shopt
-    old_shopt=$(shopt -p dotglob nullglob 2>/dev/null || true)
-    shopt -s dotglob nullglob
-    for item in "$source_dir"/*; do
-        [[ -e "$item" ]] || continue
-        local target="$(realpath -m "$target_base")/$(basename "$item")"
-        if [[ -L "$target" ]] && [[ "$(readlink -f "$target")" == "$(readlink -f "$item")" ]]; then
+        target="$(realpath -m "$target_base")/$itemname"
+        if [[ "$action" == link ]]; then
+            link_item "$item" "$target"
+        elif is_own_link "$target" "$item"; then
             rm -f -- "$target"
         else
             log_warn "Skipping unmanaged target: $target"
@@ -183,40 +178,35 @@ unlink_directory_contents() {
     eval "$old_shopt" 2>/dev/null || true
 }
 
-link_shared_home_items() {
-    local item
+# The three home items that sit beside .config rather than inside it
+manage_shared_home_items() {
+    local action="$1"
+    local item source target
     for item in .vimrc .ideavimrc .vim; do
-        if [[ -e "$common_home_source/$item" ]]; then
-            link_item "$common_home_source/$item" "$HOME/$item"
-        fi
-    done
-}
-
-unlink_shared_home_items() {
-    local item target
-    for item in .vimrc .ideavimrc .vim; do
+        source="$common_home_source/$item"
         target="$HOME/$item"
-        if [[ -L "$target" ]] && [[ "$(readlink -f "$target")" == "$(readlink -f "$common_home_source/$item")" ]]; then
+        if [[ "$action" == link ]]; then
+            # An if, not `[[ ... ]] && link_item`: a missing item must be skipped,
+            # and a failing test as the last command of the body ends the run
+            # under set -e
+            if [[ -e "$source" ]]; then
+                link_item "$source" "$target"
+            fi
+        elif is_own_link "$target" "$source"; then
             rm -f -- "$target"
         fi
     done
 }
 
-link_configs() {
-    link_directory_contents "$common_config_source" "$HOME/.config/"
-    link_shared_home_items
+# Deploys or removes the whole configuration: the shared tree first, then the
+# graphical overlay unless this is a headless install
+manage_configs() {
+    local action="$1"
+    manage_directory_contents "$action" "$common_config_source" "$HOME/.config"
+    manage_shared_home_items "$action"
 
     if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-        link_directory_contents "$linux_config_source" "$HOME/.config/"
-    fi
-}
-
-unlink_configs() {
-    unlink_directory_contents "$common_config_source" "$HOME/.config"
-    unlink_shared_home_items
-
-    if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-        unlink_directory_contents "$linux_config_source" "$HOME/.config"
+        manage_directory_contents "$action" "$linux_config_source" "$HOME/.config"
     fi
 }
 
@@ -325,13 +315,13 @@ if [[ "${1:-}" == --uninstall ]]; then
     if [[ $msys2 -eq 0 ]]; then
         systemctl --user disable --now spotifyd.service espanso.service 2>/dev/null || true
     fi
-    unlink_configs
+    manage_configs unlink
     if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
-        unlink_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/desktoptheme" "$HOME/.local/share/plasma/desktoptheme"
-        unlink_directory_contents "$theme_dir/gruvbox-plus-kde/plasma/look-and-feel" "$HOME/.local/share/plasma/look-and-feel"
-        unlink_directory_contents "$theme_dir/gruvbox-plus-kde/color-schemes" "$HOME/.local/share/color-schemes"
-        unlink_directory_contents "$theme_dir/gruvbox-plus-kde/color-scheme" "$HOME/.local/share/color-schemes"
-        unlink_directory_contents "$theme_dir/gruvbox-plus-icon-pack" "$HOME/.local/share/icons"
+        manage_directory_contents unlink "$theme_dir/gruvbox-plus-kde/plasma/desktoptheme" "$HOME/.local/share/plasma/desktoptheme"
+        manage_directory_contents unlink "$theme_dir/gruvbox-plus-kde/plasma/look-and-feel" "$HOME/.local/share/plasma/look-and-feel"
+        manage_directory_contents unlink "$theme_dir/gruvbox-plus-kde/color-schemes" "$HOME/.local/share/color-schemes"
+        manage_directory_contents unlink "$theme_dir/gruvbox-plus-kde/color-scheme" "$HOME/.local/share/color-schemes"
+        manage_directory_contents unlink "$theme_dir/gruvbox-plus-icon-pack" "$HOME/.local/share/icons"
         remove_vscode_theme
         remove_windows_terminal_theme
     fi
@@ -355,7 +345,7 @@ if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
     fi
 fi
 # Link configs
-link_configs
+manage_configs link
 # Link themes
 if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
     # Update the themes submodule to the newest commit of its remote; the checkout

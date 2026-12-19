@@ -15,6 +15,7 @@
 | `windows/msys-packages.txt` | MSYS2 packages installed by `msys2_setup.ps1` and `linux/full.sh`. One exact package name per line; a line starting with `#` is disabled |
 | `windows/home/` | Windows-specific configuration deployed to `%USERPROFILE%`: `komorebi.json`, `komorebi.bar.json`, `.config/whkdrc`, `workspace-apps.json` |
 | `windows/scripts/` | Helper scripts deployed to `%USERPROFILE%\scripts`: `windows-startup.ps1`, `open-workspace-apps.ps1`, `keep_taskbar_hidden.ps1`, `komorebi-toggle-manage.ps1`, and `autohotkey/`. `StartupLauncher.cs` stays in the repository and is compiled into `windows-startup-launcher.exe` by `setup.ps1` |
+| `tests/` | `run.sh` and the checks it drives: shell syntax, PowerShell parse, the shared PowerShell helpers, `deploy.sh` linking in a sandboxed `HOME`, and the phase/step sequence of `setup.ps1 -WhatIf` against `tests/expected-steps.txt`. `.github/workflows/verify.yml` runs it on Linux and Windows |
 
 ## Shared configuration
 
