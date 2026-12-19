@@ -247,6 +247,11 @@ PowerShell 7 is not installed yet, and configures `C:\msys64`:
 - `scripts\windows-startup.ps1` is copied instead of linked: the copy staged by
   the elevated relaunch takes precedence over the repository copy, so local
   edits win.
+- Anything a link replaces is moved to `%USERPROFILE%\.backup\<timestamp>\`
+  first, mirroring `deploy.sh`, so no existing file or directory is deleted. An
+  existing link is replaced in place, and a link that already points at the
+  repository is left alone, so repeated runs are cheap. When the link cannot be
+  created, the original is moved back and the step logs a warning.
 - `.vimrc` is symlinked to `%APPDATA%\Code\User\.vimrc`, and is
   downloaded from the dotfiles repository when it does not exist yet.
 - The home folder and `%USERPROFILE%\.config` are pinned to Quick Access, and

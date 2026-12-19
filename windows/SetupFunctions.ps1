@@ -565,7 +565,9 @@ function Set-SymbolicLink {
         Creates a symbolic link to a file or directory, replacing any existing target.
     .DESCRIPTION
         Creates the target's parent directory when missing and verifies the
-        source exists before linking.
+        source exists before linking. An existing link is replaced in place; an
+        existing real file or directory is moved into .backup\<timestamp> first,
+        so replacing it never deletes what was there.
     .PARAMETER Source
         Existing file or directory to link to.
     .PARAMETER Target
@@ -580,18 +582,57 @@ function Set-SymbolicLink {
         [Parameter(Mandatory)]
         [string]$Target
     )
+    $BackupPath = $null
+    $FullTarget = $null
+    if (-not (Test-Path -LiteralPath $Source)) {
+        throw "Source does not exist: $Source"
+    }
     $TargetItem = Get-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue
     if ($TargetItem) {
-        Remove-Item -LiteralPath $Target -Force -ErrorAction Stop
+        $ExistingLink = if ($TargetItem.LinkType) {
+            @($TargetItem.Target) | Select-Object -First 1
+        } else {
+            $null
+        }
+        if ($ExistingLink -and ($ExistingLink -eq $Source)) {
+            return
+        }
+        if ($ExistingLink) {
+            Remove-Item -LiteralPath $Target -Force -ErrorAction Stop
+        } else {
+            $HomeDir = if ($Script:BasePath) { $Script:BasePath } else { [Environment]::GetFolderPath('UserProfile') }
+            $FullTarget = [System.IO.Path]::GetFullPath($TargetItem.FullName)
+            $RelativePath = if ($FullTarget.StartsWith($HomeDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $FullTarget.Substring($HomeDir.Length).TrimStart('\')
+            } else {
+                $FullTarget.Substring(0, 1) + $FullTarget.Substring(2)
+            }
+            $BackupPath = Join-Path (Join-Path $HomeDir '.backup') (
+                Join-Path (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss') $RelativePath
+            )
+            $BackupParent = Split-Path -Parent $BackupPath
+            if (-not (Test-Path -LiteralPath $BackupParent -PathType Container)) {
+                New-Item -ItemType Directory -Force -Path $BackupParent | Out-Null
+            }
+            Move-Item -LiteralPath $FullTarget -Destination $BackupPath -Force -ErrorAction Stop
+            Write-SetupLog -Msg "Moved existing $FullTarget to $BackupPath before linking"
+        }
     }
     $ParentDir = Split-Path -Parent $Target
     if (-not (Test-Path $ParentDir -PathType Container)) {
         New-Item -ItemType Directory -Force -Path $ParentDir | Out-Null
     }
-    if (-not (Test-Path -LiteralPath $Source)) {
-        throw "Source does not exist: $Source"
+    try {
+        New-Item -ItemType SymbolicLink -Path $Target -Target $Source -ErrorAction Stop | Out-Null
+    } catch {
+        # Only reached when the link could not be created, e.g. without the
+        # symlink privilege: put the original back instead of leaving it behind
+        if ($BackupPath -and $FullTarget -and -not (Test-Path -LiteralPath $FullTarget)) {
+            Move-Item -LiteralPath $BackupPath -Destination $FullTarget -Force -ErrorAction SilentlyContinue
+            Write-SetupLog -Msg "Could not link $Target, restored the original from $BackupPath" -Type 'WARN'
+        }
+        throw
     }
-    New-Item -ItemType SymbolicLink -Path $Target -Target $Source -ErrorAction Stop | Out-Null
 }
 
 function Set-RegistryValue {
