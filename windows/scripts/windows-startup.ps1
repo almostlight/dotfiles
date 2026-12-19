@@ -29,10 +29,10 @@ function Test-DisplayDuplication {
 
 if ($BarWatchdog) {
     $bar = Join-Path $ProgramFiles "komorebi\bin\komorebi-bar.exe"
-    $barConfigs = @(
+    $barConfigs = @(@(
         (Join-Path $BasePath "komorebi.bar.json"),
         (Join-Path $BasePath "komorebi.bar.1.json")
-    )
+    ) | Where-Object { Test-Path $_ -PathType Leaf })
     $mutex = New-Object Threading.Mutex($false, "WindowsSetup.KomorebiBarWatchdog")
     $ownsMutex = $false
 

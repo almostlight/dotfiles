@@ -14,7 +14,7 @@
 | `windows/winget-packages.txt` | Package IDs installed by `setup.ps1`. One exact winget ID per line; a line starting with `#` is disabled |
 | `windows/msys-packages.txt` | MSYS2 packages installed by `msys2_setup.ps1` and `linux/full.sh`. One exact package name per line; a line starting with `#` is disabled |
 | `windows/home/` | Windows-specific configuration deployed to `%USERPROFILE%`: `komorebi.json`, `komorebi.bar.json`, `.config/whkdrc`, `workspace-apps.json` |
-| `windows/scripts/` | Helper scripts deployed to `%USERPROFILE%\scripts`: `windows-startup.ps1`, `open-workspace-apps.ps1`, `keep_taskbar_hidden.ps1`, and `autohotkey/`. `StartupLauncher.cs` stays in the repository and is compiled into `windows-startup-launcher.exe` by `setup.ps1` |
+| `windows/scripts/` | Helper scripts deployed to `%USERPROFILE%\scripts`: `windows-startup.ps1`, `open-workspace-apps.ps1`, `keep_taskbar_hidden.ps1`, `komorebi-toggle-manage.ps1`, and `autohotkey/`. `StartupLauncher.cs` stays in the repository and is compiled into `windows-startup-launcher.exe` by `setup.ps1` |
 
 ## Shared configuration
 
@@ -225,11 +225,13 @@ Phases run in order:
   `%USERPROFILE%\.config\dotfiles_by_almostlight` when it is missing, and
   provides both the home configuration and the theme submodule. The clone falls
   back to HTTPS when the SSH attempt fails.
-- `komorebi.json`, `komorebi.bar.json`, `komorebi.bar.1.json`, `.wslconfig`,
-  `.config\whkdrc`, and `workspace-apps.json` are symlinked from `windows\home`
-  in that clone into `%USERPROFILE%`; the AutoHotkey scripts,
-  `windows-startup.ps1`, and `open-workspace-apps.ps1` come from
-  `windows\scripts`. Missing sources are logged as warnings and skipped.
+- `komorebi.json`, `komorebi.bar.json`, `.wslconfig`, `.config\whkdrc`, and
+  `workspace-apps.json` are symlinked from `windows\home` in that clone into
+  `%USERPROFILE%`; the AutoHotkey scripts, `windows-startup.ps1`,
+  `open-workspace-apps.ps1`, `komorebi-toggle-manage.ps1`, and
+  `keep_taskbar_hidden.ps1` come from `windows\scripts`. A second bar config for
+  a second monitor is picked up from `komorebi.bar.1.json` when that file
+  exists. Missing sources are logged as warnings and skipped.
   `.wslconfig` is read by WSL at startup, so a changed value needs
   `wsl --shutdown` before it takes effect.
 - The cross-platform layer in `common\home` is deployed first: every entry in
@@ -241,7 +243,7 @@ Phases run in order:
 - `scripts\windows-startup.ps1` is copied instead of linked: the copy staged by
   the elevated relaunch takes precedence over the repository copy, so local
   edits win.
-- `.vimrc` is symlinked to `%LOCALAPPDATA%\Microsoft VS Code\.vimrc`, and is
+- `.vimrc` is symlinked to `%APPDATA%\Code\User\.vimrc`, and is
   downloaded from the dotfiles repository when it does not exist yet.
 - The home folder and `%USERPROFILE%\.config` are pinned to Quick Access, and
   shortcuts to the local and global Startup folders are created in

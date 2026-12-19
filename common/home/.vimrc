@@ -179,7 +179,7 @@ nnoremap <C-k> <C-w><C-k>
 " aren't supported by the host.
 
 if exists(':tnoremap')
-tnoremap <Esc><Esc> <C-><C-n>
+tnoremap <Esc><Esc> <C-\><C-n>
 endif
 
 " ============================================================================

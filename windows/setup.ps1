@@ -1000,7 +1000,15 @@ function Invoke-Msys2Setup {
     Write-SetupLog -Msg 'Invoking MSYS2 setup script...'
     $Msys2Log = Join-Path $Script:ScriptsPath 'msys2_setup_from_main.log'
     $Msys2ErrLog = Join-Path $Script:ScriptsPath 'msys2_setup_from_main.err.log'
-    $Process = Start-Process -FilePath 'pwsh' `
+    $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
+    if (-not $Shell) {
+        $Shell = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
+    }
+    if (-not $Shell) {
+        throw 'Could not find PowerShell to run the MSYS2 setup.'
+    }
+
+    $Process = Start-Process -FilePath $Shell `
         -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$Msys2SetupScript`"" `
         -Wait -PassThru -RedirectStandardOutput $Msys2Log -RedirectStandardError $Msys2ErrLog -NoNewWindow
 
@@ -1328,13 +1336,14 @@ function Copy-HomeConfigFiles {
     $ConfigFiles = @{
         'komorebi.json' = 'komorebi.json'
         'komorebi.bar.json' = 'komorebi.bar.json'
-        'komorebi.bar.1.json' = 'komorebi.bar.1.json'
         '.wslconfig' = '.wslconfig'
         '.config\whkdrc' = '.config\whkdrc'
         'scripts\autohotkey\loop_accept.ahk' = 'scripts\autohotkey\loop_accept.ahk'
         'scripts\autohotkey\master.ahk' = 'scripts\autohotkey\master.ahk'
         'scripts\windows-startup.ps1' = 'scripts\windows-startup.ps1'
         'scripts\open-workspace-apps.ps1' = 'scripts\open-workspace-apps.ps1'
+        'scripts\komorebi-toggle-manage.ps1' = 'scripts\komorebi-toggle-manage.ps1'
+        'scripts\keep_taskbar_hidden.ps1' = 'scripts\keep_taskbar_hidden.ps1'
         'workspace-apps.json' = 'workspace-apps.json'
     }
     $TempStartupScript = Join-Path $Env:TEMP 'windows-setup-startup.ps1'
@@ -2120,7 +2129,7 @@ function Deploy-HomeConfiguration {
     Set-DefaultWallpaper -RepositoryPath $RepoHomeDir -ThemesDirectory $ThemesDir
 
     $SourceVimrc = Join-Path $Script:BasePath '.vimrc'
-    $TargetVimrc = Join-Path $Env:LOCALAPPDATA 'Microsoft VS Code\.vimrc'
+    $TargetVimrc = Join-Path $Env:APPDATA 'Code\User\.vimrc'
     if (Test-Path $SourceVimrc) {
         Set-SymbolicLink -Source $SourceVimrc -Target $TargetVimrc
         Write-SetupLog -Msg "Created symlink from $SourceVimrc to $TargetVimrc" -Type 'SUCCESS'

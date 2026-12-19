@@ -45,7 +45,7 @@ win + t                  : komorebic toggle-float
 win + f                  : komorebic toggle-monocle
 win + shift + r          : komorebic retile
 # Toggle komorebi management of the focused window (adopt one it ignored at launch)
-win + escape             : C:\Users\lukasz\.config\dotfiles_by_almostlight\windows\scripts\komorebi-toggle-manage.ps1
+win + escape             : & "$env:USERPROFILE\scripts\komorebi-toggle-manage.ps1"
 win + p                  : komorebic toggle-pause
 
 # Layouts
