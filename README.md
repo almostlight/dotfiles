@@ -38,14 +38,20 @@ configuration. The repository is cloned over SSH
 (`git@github.com:almostlight/dotfiles.git`) at depth 1, falling back to HTTPS
 when no GitHub SSH key is available.
 
-The script asks whether the system is WSL/headless so graphical packages and
-desktop services can be skipped. Headless mode deploys only the base
-configuration; graphical mode deploys that same base plus the graphical
-configuration, including the icon pack. The icon pack is not downloaded for
-headless installs. Vim and fish are installed by default, with fish configured
-as the login shell for both the current user and root. Choosing `r` at the first
-prompt removes the packages installed by the script and restores the most recent
-configuration backup.
+WSL and MSYS2 are detected rather than asked about. WSL reports itself through
+`WSL_DISTRO_NAME`/`WSL_INTEROP` and, failing that, through a kernel release
+string containing `microsoft`; both are treated as headless, which deploys only
+the base configuration. Everywhere else the script asks whether the system is
+headless, because a desktop-less native install cannot be detected reliably.
+Graphical mode deploys that same base plus the graphical configuration,
+including the icon pack, which is not downloaded for headless installs. Vim and
+fish are installed by default, with fish configured as the login shell for both
+the current user and root. Choosing `r` at the first prompt removes the packages
+installed by the script and restores the most recent configuration backup.
+
+On WSL the service steps are skipped when `systemd` is not running, which is the
+default unless the client enables it in `.wslconfig`. `deploy.sh` makes the same
+two decisions when run on its own, so a direct run on WSL behaves the same.
 
 ### 2. Minimal headless
 

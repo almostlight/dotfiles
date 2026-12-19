@@ -16,6 +16,19 @@ case "$(uname -s)" in
 	MINGW*|MSYS*|CYGWIN*) msys2=1 ;;
 esac
 
+# WSL identifies itself in the environment on both generations and in the kernel
+# release string; the files are checked too, because a wrapper or a non-login
+# shell can drop the variables. Detection replaces the question that used to be
+# asked, so the answer has to be reliable.
+wsl=0
+if [[ -n "${WSL_DISTRO_NAME:-}" || -n "${WSL_INTEROP:-}" ]]; then
+	wsl=1
+elif [[ -r /proc/sys/kernel/osrelease ]] && grep -qi microsoft /proc/sys/kernel/osrelease; then
+	wsl=1
+elif [[ -r /proc/version ]] && grep -qi microsoft /proc/version; then
+	wsl=1
+fi
+
 # MSYS2 is single-user and ships no sudo; its pacman runs as the invoking user.
 # Every privileged command goes through run_as_root, so the rest of the script
 # stays identical on Linux, where the same calls need sudo.
@@ -84,8 +97,15 @@ fi
 if [[ $msys2 -eq 1 ]]; then
 	headless=true
 	server=false
+elif [[ $wsl -eq 1 ]]; then
+	# Detected, not asked about: WSL has no desktop session to configure - the
+	# client decides that with its .wslconfig - and the server question only
+	# picks a package list, which is the same list here.
+	headless=true
+	server=false
+	printf 'Detected WSL (%s): installing the headless configuration.\n' "${WSL_DISTRO_NAME:-unknown distro}"
 else
-	read -r -p "=> Is this a WSL/headless installation? [Y/n] " headless_answer < /dev/tty
+	read -r -p "=> Is this a headless installation? [Y/n] " headless_answer < /dev/tty
 	if [[ "$headless_answer" =~ ^[Nn]$ ]]; then
 		headless=false
 	else

@@ -9,6 +9,18 @@ case "$(uname -s)" in
 	MINGW*|MSYS*|CYGWIN*) msys2=1 ;;
 esac
 
+# WSL has no desktop session of its own and, unless the client enables it, no
+# systemd either. It is detected the same way full.sh detects it so running this
+# script directly on WSL behaves like the installer does.
+wsl=0
+if [[ -n "${WSL_DISTRO_NAME:-}" || -n "${WSL_INTEROP:-}" ]]; then
+	wsl=1
+elif [[ -r /proc/sys/kernel/osrelease ]] && grep -qi microsoft /proc/sys/kernel/osrelease; then
+	wsl=1
+elif [[ -r /proc/version ]] && grep -qi microsoft /proc/version; then
+	wsl=1
+fi
+
 # Colors for output
 RED='\033[0;31m'
 GREEN='\033[0;32m'
@@ -47,6 +59,11 @@ today=$(date -I)
 # would only add dangling links, so treat it like a headless install.
 if [[ $msys2 -eq 1 ]]; then
     export DOTFILES_HEADLESS=true
+elif [[ $wsl -eq 1 ]]; then
+    # WSLg carries single clients, but there is no session to run sway, waybar or
+    # Plasma in, so the graphical overlay would only add dangling links.
+    export DOTFILES_HEADLESS=true
+    log_info "WSL detected - deploying the headless configuration"
 fi
 
 for source_dir in "$common_home_source" "$common_config_source"; do
@@ -375,6 +392,11 @@ if [[ $msys2 -eq 1 ]]; then
     # No systemd, no sudo and no tesseract data directory under MSYS2; the
     # Windows tools that need pol.traineddata are installed by setup.ps1.
     log_info "MSYS2: skipping services, Tailscale and the tesseract data install"
+elif [[ ! -d /run/systemd/system ]]; then
+    # WSL without systemd enabled, a container, or another init system: every
+    # systemctl and tailscale call below would fail, and set -e would end the
+    # whole deploy on the first one.
+    log_info "systemd is not running - skipping services, Tailscale and the tesseract data install"
 else
     if [[ "${DOTFILES_HEADLESS:-false}" != true ]]; then
         systemctl --user enable spotifyd.service
