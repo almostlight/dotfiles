@@ -3058,11 +3058,18 @@ function Wait-SetupBackgroundStep {
         Waits for a background setup step process and fails on non-zero exit.
     .DESCRIPTION
         Blocks until the process exits, then throws when the exit code is
-        non-zero so Invoke-Step records the failure in $Script:HadErrors.
+        non-zero so Invoke-Step records the failure in $Script:HadErrors. The
+        wait is bounded: a step whose window sits at a confirmation prompt would
+        otherwise block the run forever, so it gives up after -TimeoutMinutes and
+        fails the step instead. The window is left open for inspection.
     .PARAMETER Process
         Process returned by Start-SetupStepInBackground.
     .PARAMETER Step
         Step name, used in log messages.
+    .PARAMETER TimeoutMinutes
+        Give up after this many minutes. Defaults to 60.
+    .PARAMETER PollSeconds
+        How often to re-check the process. Defaults to 30.
     .EXAMPLE
         Wait-SetupBackgroundStep -Process $Proc -Step 'debloat'
     #>
@@ -3071,9 +3078,23 @@ function Wait-SetupBackgroundStep {
         [Parameter(Mandatory)]
         [System.Diagnostics.Process]$Process,
         [Parameter(Mandatory)]
-        [string]$Step
+        [string]$Step,
+        [int]$TimeoutMinutes = 60,
+        [int]$PollSeconds = 30
     )
     Write-SetupLog -Msg "Waiting for background step '$Step' (pid $($Process.Id)) to finish..."
+    $Deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    $ElapsedSeconds = 0
+    while (-not $Process.WaitForExit($PollSeconds * 1000)) {
+        $ElapsedSeconds += $PollSeconds
+        if ((Get-Date) -ge $Deadline) {
+            Write-SetupLog -Msg "Background step '$Step' (pid $($Process.Id)) is still running after $TimeoutMinutes minute(s) - it is most likely waiting for input in its window. Leaving the window open and failing the step." -Type 'ERROR'
+            throw "Background step '$Step' timed out after $TimeoutMinutes minute(s); see $Script:ScriptsPath"
+        }
+        if ($ElapsedSeconds % 300 -eq 0) {
+            Write-SetupLog -Msg "Still waiting for background step '$Step' (pid $($Process.Id)) after $($ElapsedSeconds / 60) minute(s)..."
+        }
+    }
     $Process.WaitForExit()
     if ($Process.ExitCode -ne 0) {
         throw "Background step '$Step' failed with exit code $($Process.ExitCode); see its log in $Script:ScriptsPath"

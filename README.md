@@ -507,6 +507,11 @@ start PowerShell outside the MSYS2 environment and re-run.
   self-elevates unless `-WhatIf` is used.
 - A package that fails repeatedly is logged as a warning. Re-run the script to
   retry only what is still missing.
+- A background window that sits at a confirmation prompt is not answered for
+  you: the main flow waits for it, logs a heartbeat every five minutes, and
+  after 60 minutes fails the step and leaves the window open so you can see what
+  it was asking. Nothing is sent to the window, because an Enter key would accept
+  the default answer of whatever prompt it hit.
 
 ### Symbolic link errors
 
