@@ -152,7 +152,9 @@ Phases run in order:
 2. **Packages, debloat, and system features** — started as separate elevated
    PowerShell windows that run `setup.ps1 -RunStep`, each writing its own log.
    The main flow continues while they work.
-3. **Development environment and dotfiles** — `msys2_setup.ps1`, then `.vimrc`.
+3. **Development environment and dotfiles** — `msys2_setup.ps1` in its own
+   PowerShell window (`setup.ps1 -RunStep msys2`), waited for before the flow
+   continues, then `.vimrc`.
 4. **Home configuration and startup** — home config, themes, wallpapers, logon
    tasks.
 5. **PowerToys configuration**
@@ -196,7 +198,8 @@ Phases run in order:
 
 ### MSYS2 development environment
 
-`msys2_setup.ps1` runs under `pwsh` and configures `C:\msys64`:
+`msys2_setup.ps1` runs under `pwsh`, falling back to `powershell.exe` when
+PowerShell 7 is not installed yet, and configures `C:\msys64`:
 
 - Removes stale `pacman` lock files, then installs and verifies the
   `mingw-w64-ucrt-x86_64-toolchain` (gcc, g++, gdb, make).
@@ -216,8 +219,9 @@ Phases run in order:
 - Links `%USERPROFILE%\.vimrc` into the MSYS2 home directory, falling back to a
   copy when symlinks are unavailable.
 - Logs to `%USERPROFILE%\scripts\msys2_setup.log`. When it runs from
-  `setup.ps1`, output is captured to
-  `%USERPROFILE%\scripts\msys2_setup_from_main.log` and removed on success.
+  `setup.ps1` it runs in the step's own window, so the same output is visible
+  there, and the last 20 lines of that log are echoed into the setup log when
+  the step fails.
 
 ### Home configuration and startup
 

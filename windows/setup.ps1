@@ -22,8 +22,8 @@
     Shows what would be done without making any changes.
 
 .PARAMETER RunStep
-    Internal: when set, runs only the named step (e.g. 'debloat' or
-    'packages') and exits. Used to run steps in second terminals in
+    Internal: when set, runs only the named step (e.g. 'debloat',
+    'packages' or 'msys2') and exits. Used to run steps in second terminals in
     parallel with the main provisioning flow.
 
 .PARAMETER AllRecommended
@@ -985,7 +985,9 @@ function Invoke-Msys2Setup {
     .SYNOPSIS
         Runs msys2_setup.ps1 and fails the step when it exits non-zero.
     .DESCRIPTION
-        Output is captured to scripts\msys2_setup_from_main.log for diagnosis.
+        Output goes to the console this step runs in, so the window the step
+        owns shows the pacman and toolchain progress. msys2_setup.ps1 keeps its
+        own log at scripts\msys2_setup.log, which is read back on failure.
     .EXAMPLE
         Invoke-Msys2Setup
     #>
@@ -998,8 +1000,7 @@ function Invoke-Msys2Setup {
     }
 
     Write-SetupLog -Msg 'Invoking MSYS2 setup script...'
-    $Msys2Log = Join-Path $Script:ScriptsPath 'msys2_setup_from_main.log'
-    $Msys2ErrLog = Join-Path $Script:ScriptsPath 'msys2_setup_from_main.err.log'
+    $Msys2Log = Join-Path $Script:ScriptsPath 'msys2_setup.log'
     $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
     if (-not $Shell) {
         $Shell = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
@@ -1008,23 +1009,17 @@ function Invoke-Msys2Setup {
         throw 'Could not find PowerShell to run the MSYS2 setup.'
     }
 
-    $Process = Start-Process -FilePath $Shell `
-        -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$Msys2SetupScript`"" `
-        -Wait -PassThru -RedirectStandardOutput $Msys2Log -RedirectStandardError $Msys2ErrLog -NoNewWindow
-
-    if ($Process.ExitCode -ne 0) {
-        Write-SetupLog -Msg "MSYS2 setup script failed with exit code $($Process.ExitCode)" -Type 'ERROR'
-        foreach ($LogFile in @($Msys2Log, $Msys2ErrLog)) {
-            if (Test-Path $LogFile) {
-                $ErrorContent = Get-Content $LogFile -Tail 20
-                Write-SetupLog -Msg "MSYS2 setup last 20 lines of $LogFile`: $($ErrorContent -join '; ')" -Type 'ERROR'
-            }
+    & $Shell -NoProfile -ExecutionPolicy Bypass -File $Msys2SetupScript
+    if ($LASTEXITCODE -ne 0) {
+        Write-SetupLog -Msg "MSYS2 setup script failed with exit code $LASTEXITCODE" -Type 'ERROR'
+        if (Test-Path -LiteralPath $Msys2Log -PathType Leaf) {
+            $ErrorContent = Get-Content -LiteralPath $Msys2Log -Tail 20
+            Write-SetupLog -Msg "MSYS2 setup last 20 lines of $Msys2Log`: $($ErrorContent -join '; ')" -Type 'ERROR'
         }
         throw 'MSYS2 setup failed'
     }
 
     Write-SetupLog -Msg 'MSYS2 setup completed successfully' -Type 'SUCCESS'
-    Remove-Item $Msys2Log, $Msys2ErrLog -Force -ErrorAction SilentlyContinue
 }
 
 function Install-Vimrc {
@@ -3113,6 +3108,7 @@ try {
                 Invoke-Step -Name 'scheduled-task-debloat' -ScriptBlock { Disable-TelemetryScheduledTasks }
             }
             'packages' { Invoke-Step -Name 'packages' -ScriptBlock { Install-Packages -AllRecommended:$AllRecommended } }
+            'msys2' { Invoke-Step -Name 'msys2-setup' -ScriptBlock { Invoke-Msys2Setup } }
             'system-features' {
                 Invoke-Step -Name 'fonts' -ScriptBlock { Install-Fonts }
                 Invoke-Step -Name 'hyper-v' -ScriptBlock { Enable-HyperV }
@@ -3169,7 +3165,20 @@ try {
     }
 
     Write-Phase -Name 'Development environment and dotfiles'
-    Invoke-Step -Name 'msys2-setup' -ScriptBlock { Invoke-Msys2Setup }
+    # MSYS2 also gets its own window so the long pacman and toolchain run stays
+    # visible. It is waited for right away: the steps that follow expect the
+    # developer environment to exist, and it needs MSYS2 from the packages step.
+    $Msys2Process = $Null
+    if ($WhatIf) {
+        Write-SetupLog -Msg 'WHATIF: would start the msys2 step in a second terminal and wait for it' -Type 'WHATIF'
+    } elseif ($PSCommandPath -and (Test-Path $PSCommandPath -PathType Leaf)) {
+        $Msys2Process = Start-SetupStepInBackground -Step 'msys2'
+    }
+    if ($Msys2Process) {
+        Invoke-Step -Name 'msys2-setup' -ScriptBlock { Wait-SetupBackgroundStep -Process $Msys2Process -Step 'msys2' }
+    } else {
+        Invoke-Step -Name 'msys2-setup' -ScriptBlock { Invoke-Msys2Setup }
+    }
     Invoke-Step -Name 'dotfiles-vimrc' -ScriptBlock { Install-Vimrc }
 
     Write-Phase -Name 'Home configuration and startup'
