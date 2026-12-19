@@ -1,12 +1,49 @@
 #!/bin/bash
 set -Eeuo pipefail
 
+# Options mirror linux/minimal.sh, which is now a wrapper around --minimal:
+#   --minimal    CLI-only install, nothing cloned, deploy.sh not run
+#   --install    skip the install/remove prompt
+#   --uninstall  remove what this script recorded it installed
+#   --help       print usage
+minimal=0
+forced_action=
+for arg in "$@"; do
+	case "$arg" in
+		-m|--minimal) minimal=1 ;;
+		-i|--install) forced_action=install ;;
+		-r|--uninstall) forced_action=remove ;;
+		-h|--help)
+			printf 'Usage: %s [--minimal] [--install|--uninstall]\n\n' "$(basename "$0")"
+			printf '  --minimal    Install the CLI-only setup: git, wget, vim, fish, an SSH\n'
+			printf '               server, the fish and fastfetch configuration, and an\n'
+			printf '               ed25519 SSH key. Nothing is cloned and deploy.sh does\n'
+			printf '               not run.\n'
+			printf '  --install    Do not ask whether to install or remove.\n'
+			printf '  --uninstall  Remove the packages the previous install recorded.\n'
+			printf '  --help       Print this text.\n'
+			exit 0
+			;;
+		*)
+			printf 'Unknown argument: %s\n' "$arg" >&2
+			printf 'Try --help.\n' >&2
+			exit 2
+			;;
+	esac
+done
+
 apt_common_pkg_list="git curl jq tailscale vim lf unzip openssh-server build-essential fastfetch trash-cli tesseract-ocr wget fish"
 apt_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fonts-firacode"
 pacman_common_pkg_list="git curl jq tailscale vim lf unzip openssh base-devel fastfetch trash-cli tesseract wget fish"
 pacman_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fira-code-fonts"
 dnf_common_pkg_list="git curl jq tailscale vim lf unzip openssh base-devel fastfetch trash-cli tesseract wget fish"
 dnf_graphical_pkg_list="firefox sway waybar wmenu wl-clipboard alacritty fira-code-fonts"
+
+# --minimal installs a short CLI-only list and never reads the lists above or
+# windows/msys-packages.txt, because it does not clone the repository.
+apt_minimal_pkg_list="git openssh-server fish wget vim"
+dnf_minimal_pkg_list="git openssh-server fish wget vim"
+pacman_minimal_pkg_list="git openssh fish wget vim"
 # The MSYS2 packages live in windows/msys-packages.txt, which the Windows setup
 # also installs. That file ships in the repository, so MSYS2 clones first and
 # installs afterwards; see msys2_pkg_file below.
@@ -85,11 +122,19 @@ update_repository() {
 	fi
 }
 
-read -r -p "=> Install or remove this dotfiles setup? [I/r] " action_answer < /dev/tty
-if [[ "$action_answer" =~ ^[Rr]$ ]]; then
-	action=remove
-else
+if [[ -n "$forced_action" ]]; then
+	action="$forced_action"
+elif [[ $minimal -eq 1 ]]; then
+	# A minimal install has nothing to remove but recorded packages; the
+	# uninstall direction has to be asked for explicitly.
 	action=install
+else
+	read -r -p "=> Install or remove this dotfiles setup? [I/r] " action_answer < /dev/tty
+	if [[ "$action_answer" =~ ^[Rr]$ ]]; then
+		action=remove
+	else
+		action=install
+	fi
 fi
 
 # MSYS2 runs on Windows: there is no desktop session to configure, no systemd
@@ -98,6 +143,11 @@ if [[ $msys2 -eq 1 ]]; then
 	headless=true
 	server=false
 	printf 'Detected MSYS2: installing the headless configuration.\n'
+elif [[ $minimal -eq 1 ]]; then
+	# A minimal install is CLI-only by definition: no desktop packages, and the
+	# server question only picks a package list this mode ignores.
+	headless=true
+	server=false
 elif [[ $wsl -eq 1 ]]; then
 	# Detected, not asked about: WSL has no desktop session to configure - the
 	# client decides that with its .wslconfig - and the server question only
@@ -140,6 +190,25 @@ read_msys2_packages() {
 
 # Install packages based on distro
 install_packages() {
+	if [[ $minimal -eq 1 ]]; then
+		# The short minimal list, installed before the repository exists.
+		if command -v apt-get >/dev/null 2>&1; then
+			run_as_root apt-get update
+			run_as_root apt-get install -y $apt_minimal_pkg_list
+		elif command -v dnf >/dev/null 2>&1; then
+			run_as_root dnf install -y $dnf_minimal_pkg_list
+		elif command -v pacman >/dev/null 2>&1; then
+			# --needed: a plain -S would reinstall every run, and -u is left out
+			# because an installer must not upgrade the whole system (on MSYS2
+			# that replaces runtime DLLs under running shells).
+			run_as_root pacman -Sy --noconfirm --needed $pacman_minimal_pkg_list
+		else
+			printf 'Error: supported package manager not found (apt-get, dnf, or pacman).\n' >&2
+			return 1
+		fi
+		return 0
+	fi
+
 	if [[ $msys2 -eq 1 ]]; then
 		local msys2_packages
 		# --needed: skip what is installed (a plain -S reinstalls every run);
@@ -211,8 +280,219 @@ set_default_shells() {
 	run_as_root chsh -s "$fish_path" root || true
 }
 
+# --- minimal mode -----------------------------------------------------------
+# --minimal is the former linux/minimal.sh. It runs before the repository
+# exists, so it fetches the configuration files and the fish snippets from
+# raw.githubusercontent.com exactly as that script did.
+
+minimal_fish_config_url="https://raw.githubusercontent.com/almostlight/dotfiles/main/common/home/.config/fish/config.fish"
+minimal_fastfetch_config_url="https://raw.githubusercontent.com/almostlight/dotfiles/main/common/home/.config/fastfetch/config.jsonc"
+minimal_confd_url_prefix="https://raw.githubusercontent.com/almostlight/dotfiles/main/common/home/.config/fish/conf.d"
+minimal_confd_api_url="https://api.github.com/repos/almostlight/dotfiles/contents/common/home/.config/fish/conf.d?ref=main"
+
+install_minimal_fastfetch() {
+	# fastfetch is optional and missing from some distro releases, so install it
+	# best-effort: an unavailable package must not abort the minimal setup.
+	if command -v apt-get >/dev/null 2>&1; then
+		run_as_root apt-get install -y fastfetch 2>/dev/null ||
+			printf 'Warning: fastfetch is not available via apt-get; skipping it.\n' >&2
+	elif command -v dnf >/dev/null 2>&1; then
+		run_as_root dnf install -y fastfetch 2>/dev/null ||
+			printf 'Warning: fastfetch is not available via dnf; skipping it.\n' >&2
+	else
+		# fastfetch lives in the ucrt64 repository on MSYS2, not in msys.
+		local fastfetch_pkg=fastfetch
+		if [[ $msys2 -eq 1 ]]; then
+			fastfetch_pkg=mingw-w64-ucrt-x86_64-fastfetch
+		fi
+		run_as_root pacman -S --noconfirm --needed "$fastfetch_pkg" 2>/dev/null ||
+			printf 'Warning: fastfetch is not available via pacman; skipping it.\n' >&2
+	fi
+}
+
+configure_ssh_server() {
+	local ssh_service=sshd
+	if command -v apt-get >/dev/null 2>&1; then
+		ssh_service=ssh
+	fi
+
+	if [[ $msys2 -eq 1 ]]; then
+		# MSYS2 has no service manager; generate host keys and start sshd directly.
+		if ! run_as_root ssh-keygen -A 2>/dev/null; then
+			printf 'Warning: ssh-keygen -A failed; run "pacman -Syu", restart the terminal, then "ssh-keygen -A".\n' >&2
+		fi
+		if ! run_as_root sshd 2>/dev/null; then
+			printf 'Warning: could not start sshd on MSYS2; run "ssh-keygen -A && sshd" manually.\n' >&2
+		fi
+	elif command -v systemctl >/dev/null 2>&1; then
+		run_as_root systemctl enable --now "$ssh_service"
+	elif command -v service >/dev/null 2>&1; then
+		run_as_root service "$ssh_service" start
+	else
+		printf 'Error: cannot start the SSH server; systemctl or service is required.\n' >&2
+		return 1
+	fi
+}
+
+# Unlike set_default_shells, this registers fish in /etc/shells first and only
+# runs chsh when the recorded shell actually differs.
+set_fish_login_shell() {
+	if [[ $msys2 -eq 1 ]]; then
+		# MSYS2 starts its shells from the terminal profile, not from the shell
+		# recorded in /etc/passwd, and ships no chsh to change that record anyway.
+		printf 'Note: MSYS2 has no login shell to change; start fish from its own terminal profile.\n'
+		return 0
+	fi
+
+	local fish_path current_shell
+	fish_path=$(command -v fish)
+	if ! grep -Fxq "$fish_path" /etc/shells 2>/dev/null; then
+		printf '%s\n' "$fish_path" | run_as_root tee -a /etc/shells >/dev/null
+	fi
+	current_shell=
+	if command -v getent >/dev/null 2>&1; then
+		current_shell=$(getent passwd "$current_user" | cut -d: -f7)
+	elif [[ -f /etc/passwd ]]; then
+		current_shell=$(awk -F: -v u="$current_user" '$1 == u { print $NF }' /etc/passwd)
+	fi
+	if [[ -n "$current_shell" && "$current_shell" != "$fish_path" ]]; then
+		if command -v chsh >/dev/null 2>&1; then
+			run_as_root chsh -s "$fish_path" "$current_user"
+		else
+			printf 'Warning: chsh is unavailable; leaving the login shell unchanged.\n' >&2
+		fi
+	fi
+}
+
+download_minimal_configs() {
+	local config_dir="$HOME/.config/fish"
+	local config_path="$config_dir/config.fish"
+	local confd_dir="$config_dir/conf.d"
+	local fastfetch_config_path="$HOME/.config/fastfetch/config.jsonc"
+	local confd_name confd_json
+	local -a confd_names
+
+	# The EXIT trap reads these after this function has returned, so they are
+	# script globals rather than locals.
+	config_tmp=
+	fastfetch_config_tmp=
+	confd_tmp=
+	mkdir -p "$config_dir"
+	config_tmp=$(mktemp)
+	trap 'rm -f "$config_tmp" "$fastfetch_config_tmp" "$confd_tmp"' EXIT
+	wget --no-verbose --output-document="$config_tmp" "$minimal_fish_config_url"
+	if [[ ! -e "$config_path" ]] || ! cmp -s "$config_tmp" "$config_path"; then
+		mv "$config_tmp" "$config_path"
+	fi
+
+	# Deploy every fish snippet from conf.d, skipping editor backups (*~, *.swp,
+	# dotfiles).
+	mkdir -p "$confd_dir"
+	if confd_json=$(wget -qO- "$minimal_confd_api_url"); then
+		mapfile -t confd_names < <(printf '%s\n' "$confd_json" |
+			sed -n 's/.*"name": *"\([^"]*\)".*/\1/p' | grep -E '\.fish$' |
+			grep -vE '~$|\.swp$|^\.')
+		for confd_name in "${confd_names[@]}"; do
+			confd_tmp=$(mktemp)
+			wget --no-verbose --output-document="$confd_tmp" "$minimal_confd_url_prefix/$confd_name"
+			if [[ ! -e "$confd_dir/$confd_name" ]] || ! cmp -s "$confd_tmp" "$confd_dir/$confd_name"; then
+				mv "$confd_tmp" "$confd_dir/$confd_name"
+			else
+				rm -f "$confd_tmp"
+			fi
+			confd_tmp=
+		done
+	else
+		printf 'Warning: could not list conf.d via the GitHub API; skipping fish snippets.\n' >&2
+	fi
+
+	# Deploy the fastfetch config even when the binary is not installed yet, so
+	# it is already in place once fastfetch is available.
+	mkdir -p "$(dirname "$fastfetch_config_path")"
+	fastfetch_config_tmp=$(mktemp)
+	wget --no-verbose --output-document="$fastfetch_config_tmp" "$minimal_fastfetch_config_url"
+	if [[ ! -e "$fastfetch_config_path" ]] || ! cmp -s "$fastfetch_config_tmp" "$fastfetch_config_path"; then
+		mv "$fastfetch_config_tmp" "$fastfetch_config_path"
+	fi
+}
+
+prepare_ssh_key() {
+	local key_path="$HOME/.ssh/id_ed25519"
+	local keygen_rc ssh_status
+
+	mkdir -p "$HOME/.ssh"
+	chmod 700 "$HOME/.ssh"
+	if [[ ! -f "$key_path" ]]; then
+		# ssh-keygen can fail to even start (e.g. a missing DLL after a partial
+		# MSYS2 upgrade); warn instead of letting set -e kill the script.
+		keygen_rc=0
+		ssh-keygen -t ed25519 -f "$key_path" -N "" || keygen_rc=$?
+		if [[ $keygen_rc -ne 0 ]]; then
+			printf 'Warning: ssh-keygen failed with status %d; run "pacman -Syu", restart the terminal, then re-run this script.\n' "$keygen_rc" >&2
+		fi
+	fi
+	if [[ -f "$key_path" && ! -f "$key_path.pub" ]]; then
+		if ! ssh-keygen -y -f "$key_path" > "$key_path.pub"; then
+			rm -f "$key_path.pub"
+			printf 'Warning: could not derive the public key from %s.\n' "$key_path" >&2
+		fi
+	fi
+	if [[ -f "$key_path" ]]; then
+		chmod 600 "$key_path"
+	fi
+	if [[ -f "$key_path.pub" ]]; then
+		chmod 644 "$key_path.pub"
+	fi
+
+	if [[ ! -f "$key_path.pub" ]]; then
+		printf 'Warning: no SSH public key available; skipping the GitHub SSH test.\n' >&2
+		return 0
+	fi
+
+	printf '\nYour SSH public key (copy it to GitHub):\n'
+	cat "$key_path.pub"
+	printf '\nYour GitHub SSH label:\n'
+	printf '%s@%s\n' "$(whoami)" "$(hostname)"
+	printf '\nAdd both values at https://github.com/settings/ssh/new.\n'
+
+	printf '\nTesting GitHub SSH access:\n'
+	ssh_status=0
+	ssh -o BatchMode=yes -o StrictHostKeyChecking=accept-new git@github.com || ssh_status=$?
+	# 0 and 1 both mean GitHub answered; anything else is a real failure.
+	if [[ $ssh_status -ne 0 && $ssh_status -ne 1 ]]; then
+		printf 'GitHub SSH test failed with status %d.\n' "$ssh_status" >&2
+		return "$ssh_status"
+	fi
+}
+
+run_minimal_install() {
+	record_new_packages
+	install_packages
+	install_minimal_fastfetch
+	configure_ssh_server
+	set_fish_login_shell
+	download_minimal_configs
+	prepare_ssh_key
+}
+
+run_minimal_uninstall() {
+	printf 'Note: the downloaded fish and fastfetch configuration stays in place.\n'
+	restore_login_shells
+	remove_packages
+}
+
 selected_package_list() {
 	local common_packages graphical_packages
+	if [[ $minimal -eq 1 ]]; then
+		if command -v apt >/dev/null 2>&1; then
+			printf '%s\n' "$apt_minimal_pkg_list"
+		elif command -v pacman >/dev/null 2>&1; then
+			printf '%s\n' "$pacman_minimal_pkg_list"
+		else
+			printf '%s\n' "$dnf_minimal_pkg_list"
+		fi
+		return 0
+	fi
 	if [[ $msys2 -eq 1 ]]; then
 		# MSYS2 is headless by definition here, so the graphical list is skipped
 		read_msys2_packages
@@ -308,6 +588,18 @@ remove_packages() {
 	fi
 	rm -f "$package_state_file"
 }
+
+if [[ $minimal -eq 1 ]]; then
+	# Minimal mode stops here: no cache wipe, no clone, no deploy.sh.
+	if [[ "$action" == remove ]]; then
+		printf '\n==> Minimal uninstall: recorded packages and login shells\n'
+		run_minimal_uninstall
+	else
+		printf '\n==> Minimal install: CLI packages, SSH server, fish, configuration\n'
+		run_minimal_install
+	fi
+	exit 0
+fi
 
 if [[ -d "$HOME/.cache" ]]; then
 	find "$HOME/.cache" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +

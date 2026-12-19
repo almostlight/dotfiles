@@ -5,8 +5,8 @@
 | `common/home/` | Home configuration shared by both systems: `.config/` (fish, fastfetch, lightvim, lf), `.vimrc`, `.ideavimrc`, and `.vim/` |
 | `common/themes/` | Desktop themes and icons (Git submodule) |
 | `linux/home/.config/graphical/` | Linux-only graphical configuration, layered on top of `common/home/.config/` |
-| `linux/full.sh` | Full Linux installer: packages, clone, deploy |
-| `linux/minimal.sh` | Minimal headless installer: fish, fastfetch, SSH key |
+| `linux/full.sh` | Linux installer: packages, clone, deploy. Also carries the minimal flow behind `--minimal` |
+| `linux/minimal.sh` | Minimal headless entry point: a short wrapper that runs `linux/full.sh --minimal` |
 | `linux/scripts/` | `deploy.sh`, plus `spotifyd.sh`, `wallpaper.sh`, `zsh.sh`, and `pol.traineddata` |
 | `windows/setup.ps1` | Windows provisioning flow: self-elevates, runs numbered phases, verifies the result |
 | `windows/SetupFunctions.ps1` | Shared helpers (logging, downloads, registry, symbolic links, DISM feature state). Dot-sourced by `setup.ps1` and `msys2_setup.ps1` |
@@ -15,7 +15,7 @@
 | `windows/msys-packages.txt` | MSYS2 packages installed by `msys2_setup.ps1` and `linux/full.sh`. One exact package name per line; a line starting with `#` is disabled |
 | `windows/home/` | Windows-specific configuration deployed to `%USERPROFILE%`: `komorebi.json`, `komorebi.bar.json`, `.config/whkdrc`, `workspace-apps.json` |
 | `windows/scripts/` | Helper scripts deployed to `%USERPROFILE%\scripts`: `windows-startup.ps1`, `open-workspace-apps.ps1`, `keep_taskbar_hidden.ps1`, `komorebi-toggle-manage.ps1`, and `autohotkey/`. `StartupLauncher.cs` stays in the repository and is compiled into `windows-startup-launcher.exe` by `setup.ps1` |
-| `tests/` | `run.sh` and the checks it drives: shell syntax, PowerShell parse, the shared PowerShell helpers, `deploy.sh` linking in a sandboxed `HOME`, and the phase/step sequence of `setup.ps1 -WhatIf` against `tests/expected-steps.txt`. `.github/workflows/verify.yml` runs it on Linux and Windows |
+| `tests/` | `run.sh` and the checks it drives: shell syntax, PowerShell parse, the shared PowerShell helpers, `deploy.sh` linking in a sandboxed `HOME`, the `full.sh` options and its `--minimal` flow against stub commands, and the phase/step sequence of `setup.ps1 -WhatIf` against `tests/expected-steps.txt`. `.github/workflows/verify.yml` runs it on Linux and Windows |
 
 ## Shared configuration
 
@@ -33,6 +33,16 @@ shared files into `%USERPROFILE%`, then deploys `windows\home` and
 ```bash
 curl -sSL https://raw.githubusercontent.com/almostlight/dotfiles/main/linux/full.sh | bash
 ```
+
+It also takes flags for the cases where the prompts are in the way:
+
+| Flag | Effect |
+| --- | --- |
+| `--minimal` | CLI-only install; nothing is cloned and `deploy.sh` does not run |
+| `--install` / `--uninstall` | Skip the install/remove prompt |
+| `--help` | Print the usage |
+
+Pass them through bash: `curl -sSL .../linux/full.sh | bash -s -- --uninstall`.
 
 It installs the necessary packages, clones the repository, and deploys the
 configuration. The repository is cloned over SSH
@@ -64,6 +74,17 @@ This installs Git, an SSH server, fish, and wget; configures fish for the curren
 user; downloads the fish and fastfetch configurations; and prepares a GitHub SSH
 key.
 
+`minimal.sh` is only a wrapper: it downloads `linux/full.sh` and runs it with
+`--minimal`, so there is one installer to maintain. The same flow is available
+directly:
+
+```bash
+curl -sSL https://raw.githubusercontent.com/almostlight/dotfiles/main/linux/full.sh | bash -s -- --minimal
+```
+
+A minimal install records the packages it installs, so `--minimal --uninstall`
+removes them again. The downloaded configuration files stay in place.
+
 ### 3. Manual
 
 Review the files under `common/home/` and `linux/home/.config/graphical/` and
@@ -91,10 +112,10 @@ Both installers work inside MSYS2 and detect it from `uname -s` (`MSYS*`,
   ships in the repository, it installs `git`, clones (or pulls) first, and then
   installs the rest from the clone. `trash-cli` and `tailscale` stay disabled in
   that file: MSYS2 packages neither of them.
-- Neither script asks the headless/server questions on MSYS2, and neither changes
-  the login shell: MSYS2 starts its shells from the terminal profile, so start
-  `fish` from its own profile.
-- `minimal.sh` generates host keys and starts `sshd` directly, since MSYS2 has no
+- `full.sh` does not ask the headless/server questions on MSYS2 in either mode,
+  and neither mode changes the login shell: MSYS2 starts its shells from the
+  terminal profile, so start `fish` from its own profile.
+- `--minimal` generates host keys and starts `sshd` directly, since MSYS2 has no
   service manager.
 - `deploy.sh` links `common/home` into the MSYS2 home (`C:\msys64\home\<user>`)
   and skips the graphical overlay, the themes, `systemctl`, Tailscale and the

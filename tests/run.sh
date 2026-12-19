@@ -131,6 +131,30 @@ else
     skip "setup.ps1 -WhatIf needs Windows and pwsh"
 fi
 
+echo "== full.sh options =="
+if output=$(bash linux/full.sh --help 2>&1) && printf '%s' "$output" | grep -q -- '--minimal'; then
+    pass "full.sh --help prints the usage"
+else
+    printf '%s\n' "$output"
+    fail "full.sh --help prints the usage"
+fi
+if output=$(bash linux/full.sh --no-such-option 2>&1); then
+    fail "unknown option is rejected"
+elif printf '%s' "$output" | grep -q -- '--help'; then
+    pass "unknown option is rejected"
+else
+    printf '%s\n' "$output"
+    fail "unknown option is rejected"
+fi
+
+echo "== full.sh --minimal flow =="
+if output=$(bash tests/minimal-flow.sh 2>&1); then
+    printf '%s\n' "$output"
+else
+    printf '%s\n' "$output"
+    fail "minimal flow"
+fi
+
 echo
 if [[ $failures -eq 0 ]]; then
     echo "all checks passed"
