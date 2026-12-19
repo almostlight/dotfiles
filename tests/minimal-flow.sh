@@ -98,6 +98,12 @@ SH
 stub apt-get <<'SH'
 exit 0
 SH
+stub apt <<'SH'
+exit 0
+SH
+stub fish <<'SH'
+exit 0
+SH
 stub dnf <<'SH'
 exit 0
 SH
@@ -243,6 +249,34 @@ if [[ ! -f "$home2/.local/state/dotfiles-by-almostlight/installed-packages" ]]; 
     pass "package state file cleared"
 else
     fail "package state file cleared"
+fi
+
+echo "== minimal install with a Linux uname =="
+# The runs above take whatever branch this platform implies: MSYS2 here, Linux
+# on CI. Stubbing uname exercises the other one too - systemctl instead of sshd,
+# chsh instead of a note - so a branch-specific breakage does not first appear
+# in CI.
+stub uname <<'SH'
+printf 'Linux\n'
+SH
+home3="$sandbox/home3"
+mkdir -p "$home3"
+: > "$log"
+if output=$(HOME="$home3" bash "$repo_root/linux/full.sh" --minimal < /dev/null 2>&1); then
+    pass "linux branch exits 0"
+else
+    printf '%s\n' "$output"
+    fail "linux branch exits 0"
+fi
+if [[ -f "$home3/.config/fish/config.fish" ]]; then
+    pass "linux branch writes the fish config"
+else
+    fail "linux branch writes the fish config"
+fi
+if "$real_grep" -q '^systemctl enable --now ssh' "$log"; then
+    pass "linux branch enables the ssh unit"
+else
+    fail "linux branch enables the ssh unit"
 fi
 
 if [[ $failures -ne 0 ]]; then

@@ -46,8 +46,11 @@ try {
     Check 'New-SetupLink does not throw when replacing a directory' (-not $threw)
     Check 'New-SetupLink reports a boolean' ($linked -is [bool])
 
+    # Separator-neutral: the backup directory is .backup/<stamp> on Linux and
+    # .backup\<stamp> on Windows.
+    $sep = [System.IO.Path]::DirectorySeparatorChar
     $inBackup = @(Get-ChildItem -Path $sandbox -Recurse -Filter 'config.jsonc' -ErrorAction SilentlyContinue |
-        Where-Object { $_.FullName -like '*\.backup\*' -and (Get-Content -LiteralPath $_.FullName) -eq 'user-config' }).Count
+        Where-Object { $_.FullName -like "*$sep.backup$sep*" -and (Get-Content -LiteralPath $_.FullName) -eq 'user-config' }).Count
     $restored = (Test-Path -LiteralPath (Join-Path $target 'config.jsonc')) -and
         ((Get-Content -LiteralPath (Join-Path $target 'config.jsonc')) -eq 'user-config')
     Check 'the original config survives the replacement (backup or restored)' (($inBackup -gt 0) -or $restored)

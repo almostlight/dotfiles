@@ -346,6 +346,11 @@ set_fish_login_shell() {
 
 	local fish_path current_shell
 	fish_path=$(command -v fish)
+	if [[ -z "$fish_path" ]]; then
+		# Setting a login shell that is not installed would lock the user out.
+		printf 'Warning: fish is not on PATH; leaving the login shell unchanged.\n' >&2
+		return 0
+	fi
 	if ! grep -Fxq "$fish_path" /etc/shells 2>/dev/null; then
 		printf '%s\n' "$fish_path" | run_as_root tee -a /etc/shells >/dev/null
 	fi

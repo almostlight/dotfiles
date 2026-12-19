@@ -102,6 +102,12 @@ link_item() {
     local target="$2"
     local itemname
     itemname=$(basename "$source_item")
+    # Checked before the backup below: `ln -sf` happily creates a dangling link
+    # on Linux, so without this the target would be moved away for nothing.
+    if [[ ! -e "$source_item" && ! -L "$source_item" ]]; then
+        log_error "Source does not exist: $source_item" >&2
+        return 1
+    fi
     if is_own_link "$target" "$source_item"; then
         log_info "$itemname is already linked at $target"
         return 0
