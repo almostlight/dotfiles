@@ -12,3 +12,7 @@
 *.bat text eol=crlf
 *.cs text eol=crlf
 *.txt text eol=crlf
+
+# Consumed by the test harness, which compares it with the LF output of
+# setup.ps1 -WhatIf. A CRLF checkout would make every line differ.
+tests/expected-steps.txt text eol=lf

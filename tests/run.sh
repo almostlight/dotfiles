@@ -110,6 +110,7 @@ if [[ $on_windows -eq 1 ]] && command -v pwsh >/dev/null 2>&1; then
         fail "setup.ps1 -WhatIf exited non-zero"
     else
         sequence=$(printf '%s\n' "$steps" \
+            | tr -d '\r' \
             | sed -E 's/^\[[^]]*\]//' \
             | grep -E '^\[(INFO|WHATIF)\] (PHASE|RUN|WHATIF): ' || true)
         if [[ -z "$sequence" ]]; then
@@ -120,7 +121,7 @@ if [[ $on_windows -eq 1 ]] && command -v pwsh >/dev/null 2>&1; then
         elif [[ ! -f tests/expected-steps.txt ]]; then
             printf '%s\n' "$sequence" > tests/expected-steps.txt
             pass "step sequence recorded in tests/expected-steps.txt"
-        elif diff -u tests/expected-steps.txt <(printf '%s\n' "$sequence") > /tmp/steps.diff; then
+        elif diff -u <(tr -d '\r' < tests/expected-steps.txt) <(printf '%s\n' "$sequence") > /tmp/steps.diff; then
             pass "step sequence unchanged ($(printf '%s\n' "$sequence" | wc -l) lines)"
         else
             cat /tmp/steps.diff
