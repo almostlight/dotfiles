@@ -1,0 +1,29 @@
+[INFO] PHASE: Package manager
+[INFO] RUN: winget
+[WHATIF] WHATIF: would start the packages, debloat and system-features steps in second terminals in parallel
+[INFO] RUN: packages
+[INFO] PHASE: Development environment and dotfiles
+[WHATIF] WHATIF: would start the msys2 step in a second terminal and wait for it
+[INFO] RUN: msys2-setup
+[INFO] RUN: dotfiles-vimrc
+[INFO] PHASE: Home configuration and startup
+[INFO] RUN: home-config-and-startup
+[INFO] PHASE: PowerToys configuration
+[INFO] RUN: powertoys
+[INFO] PHASE: System and desktop settings
+[INFO] RUN: rdp
+[INFO] RUN: defender-exclusions
+[INFO] RUN: ui-and-komorebi-hotkeys
+[INFO] RUN: unpin-taskbar
+[INFO] RUN: keyboard
+[INFO] RUN: disable-app-autostart
+[INFO] RUN: openvpn-autostart
+[INFO] PHASE: Fonts, virtualization and optional features
+[INFO] RUN: fonts
+[INFO] RUN: hyper-v
+[INFO] RUN: wireless-display-and-xps-viewer
+[INFO] RUN: fedora-wsl
+[INFO] RUN: debloat
+[INFO] RUN: scheduled-task-debloat
+[INFO] RUN: startup-and-restart-explorer
+[INFO] PHASE: Verification

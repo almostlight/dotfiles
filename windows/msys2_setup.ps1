@@ -35,23 +35,9 @@ $ErrorActionPreference = 'Stop'
 # Load shared functions
 $ModuleRoot = if ($PSScriptRoot) { $PSScriptRoot } else { Split-Path $MyInvocation.MyCommand.Path }
 . (Join-Path $ModuleRoot 'SetupFunctions.ps1')
-
-# Override Write-SetupLog to use the script's log file
-function Write-SetupLog {
-    [CmdletBinding()]
-    param (
-        [Parameter(Mandatory)]
-        [string]$Msg,
-        [ValidateSet('INFO', 'WARN', 'ERROR', 'SUCCESS', 'WHATIF')]
-        [string]$Type = 'INFO'
-    )
-
-    $Line = "[$(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')][$Type] $Msg"
-    Write-Host $Line
-    if (-not $WhatIf) {
-        Add-Content -Path $Script:LogPath -Value $Line
-    }
-}
+# Write-SetupLog comes from SetupFunctions.ps1 and writes to $Script:LogPath,
+# which is set below. This script used to override it with a copy that lacked the
+# -LogPath and -WhatIf parameters the shared helpers pass.
 
 $Date = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
 $BasePath = [Environment]::GetFolderPath('UserProfile')

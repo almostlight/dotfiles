@@ -181,10 +181,7 @@ function Start-ElevatedSetup {
             Get-RawRepositoryFile -RelativePath "$Script:RepoWindowsSubdir/msys-packages.txt" -Out $StagedFiles[5]
         }
 
-        $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
-        if (-not $Shell) {
-            $Shell = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
-        }
+        $Shell = Get-ShellPath
         if (-not $Shell) {
             throw 'Could not find PowerShell to run the elevated setup.'
         }
@@ -228,10 +225,7 @@ function Start-SetupFromTempCopy {
         return $Null
     }
 
-    $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
-    if (-not $Shell) {
-        $Shell = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
-    }
+    $Shell = Get-ShellPath
     if (-not $Shell) {
         Write-SetupLog -Msg "Could not find PowerShell to run $CopyPath; running the steps in this process" -Type 'WARN'
         Remove-Item $CopyPath -Force -ErrorAction SilentlyContinue
@@ -1001,10 +995,7 @@ function Invoke-Msys2Setup {
 
     Write-SetupLog -Msg 'Invoking MSYS2 setup script...'
     $Msys2Log = Join-Path $Script:ScriptsPath 'msys2_setup.log'
-    $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
-    if (-not $Shell) {
-        $Shell = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
-    }
+    $Shell = Get-ShellPath
     if (-not $Shell) {
         throw 'Could not find PowerShell to run the MSYS2 setup.'
     }
@@ -1293,11 +1284,7 @@ function Copy-HomeConfigFiles {
         $TargetConfigDir = Join-Path $Script:BasePath '.config'
         foreach ($Item in (Get-ChildItem -LiteralPath $CommonConfigDir -Force)) {
             $Target = Join-Path $TargetConfigDir $Item.Name
-            try {
-                Set-SymbolicLink -Source $Item.FullName -Target $Target
-            } catch {
-                Write-SetupLog -Msg ('Failed to create symlink for {0} -> {1}: {2}' -f $Item.FullName, $Target, $_.Exception.Message) -Type 'WARN'
-            }
+            New-SetupLink -Source $Item.FullName -Target $Target
         }
         Write-SetupLog -Msg "Deployed shared configuration from $CommonConfigDir"
     } else {
@@ -1310,22 +1297,14 @@ function Copy-HomeConfigFiles {
     $LfConfigDir = Join-Path $CommonConfigDir 'lf'
     $LfAppDataDir = Join-Path $Env:APPDATA 'lf'
     if (Test-Path -LiteralPath $LfConfigDir -PathType Container) {
-        try {
-            Set-SymbolicLink -Source $LfConfigDir -Target $LfAppDataDir
-        } catch {
-            Write-SetupLog -Msg ('Failed to create symlink for {0} -> {1}: {2}' -f $LfConfigDir, $LfAppDataDir, $_.Exception.Message) -Type 'WARN'
-        }
+        New-SetupLink -Source $LfConfigDir -Target $LfAppDataDir
     }
 
     foreach ($SharedItem in @('.vimrc', '.ideavimrc', '.vim')) {
         $SharedSource = Join-Path $RepoCommonHomeDir $SharedItem
         if (-not (Test-Path -LiteralPath $SharedSource)) { continue }
         $SharedTarget = Join-Path $Script:BasePath $SharedItem
-        try {
-            Set-SymbolicLink -Source $SharedSource -Target $SharedTarget
-        } catch {
-            Write-SetupLog -Msg ('Failed to create symlink for {0} -> {1}: {2}' -f $SharedSource, $SharedTarget, $_.Exception.Message) -Type 'WARN'
-        }
+        New-SetupLink -Source $SharedSource -Target $SharedTarget
     }
 
     $ConfigFiles = @{
@@ -1365,11 +1344,7 @@ function Copy-HomeConfigFiles {
                 Write-SetupLog -Msg "Copied startup script to $Target"
             }
         } elseif (Test-Path $SourceFile -PathType Leaf) {
-            try {
-                Set-SymbolicLink -Source $SourceFile -Target $Target
-            } catch {
-                Write-SetupLog -Msg ('Failed to create symlink for {0} -> {1}: {2}' -f $SourceFile, $Target, $_.Exception.Message) -Type 'WARN'
-            }
+            New-SetupLink -Source $SourceFile -Target $Target
         } else {
             Write-SetupLog -Msg "Source file not found, skipping: $SourceFile" -Type 'WARN'
         }
@@ -2997,10 +2972,7 @@ function Start-SetupStepInBackground {
         [switch]$AllRecommended,
         [switch]$FedoraWSL
     )
-    $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
-    if (-not $Shell) {
-        $Shell = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
-    }
+    $Shell = Get-ShellPath
     if (-not $Shell) {
         throw 'Could not find PowerShell to run the background step.'
     }

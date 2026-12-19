@@ -619,6 +619,60 @@ function Open-SetupLog {
     return $False
 }
 
+function Get-ShellPath {
+    <#
+    .SYNOPSIS
+        Returns PowerShell 7 when it is installed, otherwise Windows PowerShell.
+    .DESCRIPTION
+        Child processes have to be started with whichever of the two exists: pwsh
+        is installed by the packages step, so a first run may not have it yet.
+        Returns $null when neither is on the machine, leaving the decision about
+        whether that is fatal to the caller.
+    .EXAMPLE
+        $Shell = Get-ShellPath
+        if (-not $Shell) { throw 'Could not find PowerShell to run the elevated setup.' }
+    #>
+    [CmdletBinding()]
+    param ()
+    $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
+    if (-not $Shell) {
+        $Shell = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
+    }
+    return $Shell
+}
+
+function New-SetupLink {
+    <#
+    .SYNOPSIS
+        Links a source into place, logging a warning instead of throwing.
+    .DESCRIPTION
+        Set-SymbolicLink throws when the link cannot be created, which is right
+        for a step that must not continue. Most deployment call sites want to
+        record the failure and carry on, so this wrapper owns that decision and
+        the message format in one place.
+    .PARAMETER Source
+        Existing file or directory to link to.
+    .PARAMETER Target
+        Link path to create.
+    .EXAMPLE
+        New-SetupLink -Source $Item.FullName -Target $Target
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Source,
+        [Parameter(Mandatory)]
+        [string]$Target
+    )
+    try {
+        Set-SymbolicLink -Source $Source -Target $Target
+        return $True
+    } catch {
+        Write-SetupLog -Msg ('Failed to create symlink for {0} -> {1}: {2}' -f $Source, $Target, $_.Exception.Message) -Type 'WARN'
+        return $False
+    }
+}
+
 function Set-SymbolicLink {
     <#
     .SYNOPSIS
