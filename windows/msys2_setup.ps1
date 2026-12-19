@@ -509,7 +509,7 @@ try {
     # Try to update package database - use -Syy to force refresh
     # If this fails due to SSL, we'll skip it and just verify existing packages
     Write-SetupLog -Msg 'Updating package database...'
-    $UpdateArgs = '-Syy --noconfirm --disable-download-timeout 2>&1'
+    $UpdateArgs = '-Syy --noconfirm --disable-download-timeout'
     $UpdateProcess = Start-Process -FilePath $PacmanPath -ArgumentList $UpdateArgs -Wait -PassThru -NoNewWindow -RedirectStandardOutput (Join-Path $Env:TEMP 'pacman-sync.log') -RedirectStandardError (Join-Path $Env:TEMP 'pacman-sync.err')
     
     $DbSyncSuccess = ($UpdateProcess.ExitCode -eq 0)
@@ -553,7 +553,7 @@ try {
         if ($Process.ExitCode -ne 0) {
             # Last resort: try with --overwrite flag to force version upgrades
             Write-SetupLog -Msg "Individual package install failed, trying with version overrides..." -Type 'WARN'
-            $PacmanArgs = '-S --needed --noconfirm --disable-download-timeout --overwrite='*' mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb make'
+            $PacmanArgs = '-S --needed --noconfirm --disable-download-timeout --overwrite=* mingw-w64-ucrt-x86_64-gcc mingw-w64-ucrt-x86_64-gdb make'
             $Process = Start-Process -FilePath $PacmanPath -ArgumentList $PacmanArgs -Wait -PassThru -NoNewWindow
         }
     }

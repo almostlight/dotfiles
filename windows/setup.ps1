@@ -22,8 +22,8 @@
     Shows what would be done without making any changes.
 
 .PARAMETER RunStep
-    Internal: when set, runs only the named step (e.g. 'debloat' or
-    'packages') and exits. Used to run steps in second terminals in
+    Internal: when set, runs only the named step (e.g. 'debloat',
+    'packages' or 'msys2') and exits. Used to run steps in second terminals in
     parallel with the main provisioning flow.
 
 .PARAMETER AllRecommended
@@ -985,7 +985,9 @@ function Invoke-Msys2Setup {
     .SYNOPSIS
         Runs msys2_setup.ps1 and fails the step when it exits non-zero.
     .DESCRIPTION
-        Output is captured to scripts\msys2_setup_from_main.log for diagnosis.
+        Output goes to the console this step runs in, so the window the step
+        owns shows the pacman and toolchain progress. msys2_setup.ps1 keeps its
+        own log at scripts\msys2_setup.log, which is read back on failure.
     .EXAMPLE
         Invoke-Msys2Setup
     #>
@@ -998,25 +1000,26 @@ function Invoke-Msys2Setup {
     }
 
     Write-SetupLog -Msg 'Invoking MSYS2 setup script...'
-    $Msys2Log = Join-Path $Script:ScriptsPath 'msys2_setup_from_main.log'
-    $Msys2ErrLog = Join-Path $Script:ScriptsPath 'msys2_setup_from_main.err.log'
-    $Process = Start-Process -FilePath 'pwsh' `
-        -ArgumentList "-NoProfile -ExecutionPolicy Bypass -File `"$Msys2SetupScript`"" `
-        -Wait -PassThru -RedirectStandardOutput $Msys2Log -RedirectStandardError $Msys2ErrLog -NoNewWindow
+    $Msys2Log = Join-Path $Script:ScriptsPath 'msys2_setup.log'
+    $Shell = (Get-Command pwsh -ErrorAction SilentlyContinue).Source
+    if (-not $Shell) {
+        $Shell = (Get-Command powershell.exe -ErrorAction SilentlyContinue).Source
+    }
+    if (-not $Shell) {
+        throw 'Could not find PowerShell to run the MSYS2 setup.'
+    }
 
-    if ($Process.ExitCode -ne 0) {
-        Write-SetupLog -Msg "MSYS2 setup script failed with exit code $($Process.ExitCode)" -Type 'ERROR'
-        foreach ($LogFile in @($Msys2Log, $Msys2ErrLog)) {
-            if (Test-Path $LogFile) {
-                $ErrorContent = Get-Content $LogFile -Tail 20
-                Write-SetupLog -Msg "MSYS2 setup last 20 lines of $LogFile`: $($ErrorContent -join '; ')" -Type 'ERROR'
-            }
+    & $Shell -NoProfile -ExecutionPolicy Bypass -File $Msys2SetupScript
+    if ($LASTEXITCODE -ne 0) {
+        Write-SetupLog -Msg "MSYS2 setup script failed with exit code $LASTEXITCODE" -Type 'ERROR'
+        if (Test-Path -LiteralPath $Msys2Log -PathType Leaf) {
+            $ErrorContent = Get-Content -LiteralPath $Msys2Log -Tail 20
+            Write-SetupLog -Msg "MSYS2 setup last 20 lines of $Msys2Log`: $($ErrorContent -join '; ')" -Type 'ERROR'
         }
         throw 'MSYS2 setup failed'
     }
 
     Write-SetupLog -Msg 'MSYS2 setup completed successfully' -Type 'SUCCESS'
-    Remove-Item $Msys2Log, $Msys2ErrLog -Force -ErrorAction SilentlyContinue
 }
 
 function Install-Vimrc {
@@ -1328,13 +1331,14 @@ function Copy-HomeConfigFiles {
     $ConfigFiles = @{
         'komorebi.json' = 'komorebi.json'
         'komorebi.bar.json' = 'komorebi.bar.json'
-        'komorebi.bar.1.json' = 'komorebi.bar.1.json'
         '.wslconfig' = '.wslconfig'
         '.config\whkdrc' = '.config\whkdrc'
         'scripts\autohotkey\loop_accept.ahk' = 'scripts\autohotkey\loop_accept.ahk'
         'scripts\autohotkey\master.ahk' = 'scripts\autohotkey\master.ahk'
         'scripts\windows-startup.ps1' = 'scripts\windows-startup.ps1'
         'scripts\open-workspace-apps.ps1' = 'scripts\open-workspace-apps.ps1'
+        'scripts\komorebi-toggle-manage.ps1' = 'scripts\komorebi-toggle-manage.ps1'
+        'scripts\keep_taskbar_hidden.ps1' = 'scripts\keep_taskbar_hidden.ps1'
         'workspace-apps.json' = 'workspace-apps.json'
     }
     $TempStartupScript = Join-Path $Env:TEMP 'windows-setup-startup.ps1'
@@ -2120,7 +2124,7 @@ function Deploy-HomeConfiguration {
     Set-DefaultWallpaper -RepositoryPath $RepoHomeDir -ThemesDirectory $ThemesDir
 
     $SourceVimrc = Join-Path $Script:BasePath '.vimrc'
-    $TargetVimrc = Join-Path $Env:LOCALAPPDATA 'Microsoft VS Code\.vimrc'
+    $TargetVimrc = Join-Path $Env:APPDATA 'Code\User\.vimrc'
     if (Test-Path $SourceVimrc) {
         Set-SymbolicLink -Source $SourceVimrc -Target $TargetVimrc
         Write-SetupLog -Msg "Created symlink from $SourceVimrc to $TargetVimrc" -Type 'SUCCESS'
@@ -3054,11 +3058,18 @@ function Wait-SetupBackgroundStep {
         Waits for a background setup step process and fails on non-zero exit.
     .DESCRIPTION
         Blocks until the process exits, then throws when the exit code is
-        non-zero so Invoke-Step records the failure in $Script:HadErrors.
+        non-zero so Invoke-Step records the failure in $Script:HadErrors. The
+        wait is bounded: a step whose window sits at a confirmation prompt would
+        otherwise block the run forever, so it gives up after -TimeoutMinutes and
+        fails the step instead. The window is left open for inspection.
     .PARAMETER Process
         Process returned by Start-SetupStepInBackground.
     .PARAMETER Step
         Step name, used in log messages.
+    .PARAMETER TimeoutMinutes
+        Give up after this many minutes. Defaults to 60.
+    .PARAMETER PollSeconds
+        How often to re-check the process. Defaults to 30.
     .EXAMPLE
         Wait-SetupBackgroundStep -Process $Proc -Step 'debloat'
     #>
@@ -3067,9 +3078,23 @@ function Wait-SetupBackgroundStep {
         [Parameter(Mandatory)]
         [System.Diagnostics.Process]$Process,
         [Parameter(Mandatory)]
-        [string]$Step
+        [string]$Step,
+        [int]$TimeoutMinutes = 60,
+        [int]$PollSeconds = 30
     )
     Write-SetupLog -Msg "Waiting for background step '$Step' (pid $($Process.Id)) to finish..."
+    $Deadline = (Get-Date).AddMinutes($TimeoutMinutes)
+    $ElapsedSeconds = 0
+    while (-not $Process.WaitForExit($PollSeconds * 1000)) {
+        $ElapsedSeconds += $PollSeconds
+        if ((Get-Date) -ge $Deadline) {
+            Write-SetupLog -Msg "Background step '$Step' (pid $($Process.Id)) is still running after $TimeoutMinutes minute(s) - it is most likely waiting for input in its window. Leaving the window open and failing the step." -Type 'ERROR'
+            throw "Background step '$Step' timed out after $TimeoutMinutes minute(s); see $Script:ScriptsPath"
+        }
+        if ($ElapsedSeconds % 300 -eq 0) {
+            Write-SetupLog -Msg "Still waiting for background step '$Step' (pid $($Process.Id)) after $($ElapsedSeconds / 60) minute(s)..."
+        }
+    }
     $Process.WaitForExit()
     if ($Process.ExitCode -ne 0) {
         throw "Background step '$Step' failed with exit code $($Process.ExitCode); see its log in $Script:ScriptsPath"
@@ -3104,6 +3129,7 @@ try {
                 Invoke-Step -Name 'scheduled-task-debloat' -ScriptBlock { Disable-TelemetryScheduledTasks }
             }
             'packages' { Invoke-Step -Name 'packages' -ScriptBlock { Install-Packages -AllRecommended:$AllRecommended } }
+            'msys2' { Invoke-Step -Name 'msys2-setup' -ScriptBlock { Invoke-Msys2Setup } }
             'system-features' {
                 Invoke-Step -Name 'fonts' -ScriptBlock { Install-Fonts }
                 Invoke-Step -Name 'hyper-v' -ScriptBlock { Enable-HyperV }
@@ -3160,7 +3186,20 @@ try {
     }
 
     Write-Phase -Name 'Development environment and dotfiles'
-    Invoke-Step -Name 'msys2-setup' -ScriptBlock { Invoke-Msys2Setup }
+    # MSYS2 also gets its own window so the long pacman and toolchain run stays
+    # visible. It is waited for right away: the steps that follow expect the
+    # developer environment to exist, and it needs MSYS2 from the packages step.
+    $Msys2Process = $Null
+    if ($WhatIf) {
+        Write-SetupLog -Msg 'WHATIF: would start the msys2 step in a second terminal and wait for it' -Type 'WHATIF'
+    } elseif ($PSCommandPath -and (Test-Path $PSCommandPath -PathType Leaf)) {
+        $Msys2Process = Start-SetupStepInBackground -Step 'msys2'
+    }
+    if ($Msys2Process) {
+        Invoke-Step -Name 'msys2-setup' -ScriptBlock { Wait-SetupBackgroundStep -Process $Msys2Process -Step 'msys2' }
+    } else {
+        Invoke-Step -Name 'msys2-setup' -ScriptBlock { Invoke-Msys2Setup }
+    }
     Invoke-Step -Name 'dotfiles-vimrc' -ScriptBlock { Install-Vimrc }
 
     Write-Phase -Name 'Home configuration and startup'
@@ -3216,9 +3255,13 @@ try {
 }
 
 if (-not $WhatIf) {
+    # The window closes as soon as this script exits, so the outcome has to be
+    # written into the log as well as printed
+    $Outcome = if ($Script:HadErrors) { 'FAILURE' } else { 'SUCCESS' }
+    Write-SetupLog -Msg "Setup finished: $Outcome (exit code $(if ($Script:HadErrors) { 1 } else { 0 }))" -Type $(if ($Script:HadErrors) { 'ERROR' } else { 'SUCCESS' }) -WhatIf:$False
     Write-Host "Setup log: $Script:LogPath"
-    if (Test-Path $Script:LogPath) {
-        Start-Process notepad.exe -ArgumentList $Script:LogPath
+    if (-not (Open-SetupLog -Path $Script:LogPath)) {
+        Write-Host "Could not open the log automatically; it is at $Script:LogPath"
     }
     exit $(if ($Script:HadErrors) { 1 } else { 0 })
 }

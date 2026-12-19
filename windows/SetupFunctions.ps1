@@ -559,13 +559,75 @@ function Restart-ExplorerShell {
         -ErrorAction Stop | Out-Null
 }
 
+function Open-SetupLog {
+    <#
+    .SYNOPSIS
+        Opens a log file for the user, preferring Notepad.
+    .DESCRIPTION
+        The setup runs elevated, and on Windows 11 'notepad.exe' activates the
+        packaged Notepad, which a high-integrity process cannot activate - that
+        is why nothing opened. An editor that is not packaged is therefore tried
+        first while elevated, the shell association is used when not, and the
+        file is finally revealed in Explorer so it is one double-click away.
+        Returns $True when one of those started.
+    .PARAMETER Path
+        Log file to open.
+    .EXAMPLE
+        if (-not (Open-SetupLog -Path $Script:LogPath)) { Write-Host $Script:LogPath }
+    #>
+    [CmdletBinding()]
+    param (
+        [Parameter(Mandatory)]
+        [string]$Path
+    )
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-SetupLog -Msg "Log file to open does not exist: $Path" -Type 'WARN'
+        return $False
+    }
+    $Principal = [Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()
+    $Elevated = $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    $Candidates = @()
+    if ($Elevated) {
+        $Code = (Get-Command code.cmd -ErrorAction SilentlyContinue).Source
+        if ($Code) {
+            $Candidates += $Code
+        }
+        $Candidates += (Join-Path $Env:WINDIR 'System32\notepad.exe')
+    }
+    # The shell resolves the user's association, which is the right thing to do
+    # whenever the caller is not restricted
+    $Candidates += $Path
+    foreach ($Candidate in $Candidates) {
+        if (-not (Test-Path -LiteralPath $Candidate -PathType Leaf)) {
+            continue
+        }
+        try {
+            Start-Process -FilePath $Candidate -ArgumentList "`"$Path`"" -ErrorAction Stop | Out-Null
+            Write-SetupLog -Msg "Opened the log with $Candidate"
+            return $True
+        } catch {
+            Write-SetupLog -Msg "Could not open the log with $Candidate`: $($_.Exception.Message)" -Type 'WARN'
+        }
+    }
+    try {
+        Start-Process -FilePath (Join-Path $Env:WINDIR 'explorer.exe') -ArgumentList "/select,`"$Path`"" -ErrorAction Stop | Out-Null
+        Write-SetupLog -Msg "Could not start an editor; selected the log in Explorer instead: $Path" -Type 'WARN'
+        return $True
+    } catch {
+        Write-SetupLog -Msg "Could not even select $Path in Explorer: $($_.Exception.Message)" -Type 'WARN'
+    }
+    return $False
+}
+
 function Set-SymbolicLink {
     <#
     .SYNOPSIS
         Creates a symbolic link to a file or directory, replacing any existing target.
     .DESCRIPTION
         Creates the target's parent directory when missing and verifies the
-        source exists before linking.
+        source exists before linking. An existing link is replaced in place; an
+        existing real file or directory is moved into .backup\<timestamp> first,
+        so replacing it never deletes what was there.
     .PARAMETER Source
         Existing file or directory to link to.
     .PARAMETER Target
@@ -580,18 +642,57 @@ function Set-SymbolicLink {
         [Parameter(Mandatory)]
         [string]$Target
     )
+    $BackupPath = $null
+    $FullTarget = $null
+    if (-not (Test-Path -LiteralPath $Source)) {
+        throw "Source does not exist: $Source"
+    }
     $TargetItem = Get-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue
     if ($TargetItem) {
-        Remove-Item -LiteralPath $Target -Force -ErrorAction Stop
+        $ExistingLink = if ($TargetItem.LinkType) {
+            @($TargetItem.Target) | Select-Object -First 1
+        } else {
+            $null
+        }
+        if ($ExistingLink -and ($ExistingLink -eq $Source)) {
+            return
+        }
+        if ($ExistingLink) {
+            Remove-Item -LiteralPath $Target -Force -ErrorAction Stop
+        } else {
+            $HomeDir = if ($Script:BasePath) { $Script:BasePath } else { [Environment]::GetFolderPath('UserProfile') }
+            $FullTarget = [System.IO.Path]::GetFullPath($TargetItem.FullName)
+            $RelativePath = if ($FullTarget.StartsWith($HomeDir, [System.StringComparison]::OrdinalIgnoreCase)) {
+                $FullTarget.Substring($HomeDir.Length).TrimStart('\')
+            } else {
+                $FullTarget.Substring(0, 1) + $FullTarget.Substring(2)
+            }
+            $BackupPath = Join-Path (Join-Path $HomeDir '.backup') (
+                Join-Path (Get-Date -Format 'yyyy-MM-dd_HH-mm-ss') $RelativePath
+            )
+            $BackupParent = Split-Path -Parent $BackupPath
+            if (-not (Test-Path -LiteralPath $BackupParent -PathType Container)) {
+                New-Item -ItemType Directory -Force -Path $BackupParent | Out-Null
+            }
+            Move-Item -LiteralPath $FullTarget -Destination $BackupPath -Force -ErrorAction Stop
+            Write-SetupLog -Msg "Moved existing $FullTarget to $BackupPath before linking"
+        }
     }
     $ParentDir = Split-Path -Parent $Target
     if (-not (Test-Path $ParentDir -PathType Container)) {
         New-Item -ItemType Directory -Force -Path $ParentDir | Out-Null
     }
-    if (-not (Test-Path -LiteralPath $Source)) {
-        throw "Source does not exist: $Source"
+    try {
+        New-Item -ItemType SymbolicLink -Path $Target -Target $Source -ErrorAction Stop | Out-Null
+    } catch {
+        # Only reached when the link could not be created, e.g. without the
+        # symlink privilege: put the original back instead of leaving it behind
+        if ($BackupPath -and $FullTarget -and -not (Test-Path -LiteralPath $FullTarget)) {
+            Move-Item -LiteralPath $BackupPath -Destination $FullTarget -Force -ErrorAction SilentlyContinue
+            Write-SetupLog -Msg "Could not link $Target, restored the original from $BackupPath" -Type 'WARN'
+        }
+        throw
     }
-    New-Item -ItemType SymbolicLink -Path $Target -Target $Source -ErrorAction Stop | Out-Null
 }
 
 function Set-RegistryValue {

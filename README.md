@@ -14,7 +14,7 @@
 | `windows/winget-packages.txt` | Package IDs installed by `setup.ps1`. One exact winget ID per line; a line starting with `#` is disabled |
 | `windows/msys-packages.txt` | MSYS2 packages installed by `msys2_setup.ps1` and `linux/full.sh`. One exact package name per line; a line starting with `#` is disabled |
 | `windows/home/` | Windows-specific configuration deployed to `%USERPROFILE%`: `komorebi.json`, `komorebi.bar.json`, `.config/whkdrc`, `workspace-apps.json` |
-| `windows/scripts/` | Helper scripts deployed to `%USERPROFILE%\scripts`: `windows-startup.ps1`, `open-workspace-apps.ps1`, `keep_taskbar_hidden.ps1`, and `autohotkey/`. `StartupLauncher.cs` stays in the repository and is compiled into `windows-startup-launcher.exe` by `setup.ps1` |
+| `windows/scripts/` | Helper scripts deployed to `%USERPROFILE%\scripts`: `windows-startup.ps1`, `open-workspace-apps.ps1`, `keep_taskbar_hidden.ps1`, `komorebi-toggle-manage.ps1`, and `autohotkey/`. `StartupLauncher.cs` stays in the repository and is compiled into `windows-startup-launcher.exe` by `setup.ps1` |
 
 ## Shared configuration
 
@@ -152,7 +152,9 @@ Phases run in order:
 2. **Packages, debloat, and system features** — started as separate elevated
    PowerShell windows that run `setup.ps1 -RunStep`, each writing its own log.
    The main flow continues while they work.
-3. **Development environment and dotfiles** — `msys2_setup.ps1`, then `.vimrc`.
+3. **Development environment and dotfiles** — `msys2_setup.ps1` in its own
+   PowerShell window (`setup.ps1 -RunStep msys2`), waited for before the flow
+   continues, then `.vimrc`.
 4. **Home configuration and startup** — home config, themes, wallpapers, logon
    tasks.
 5. **PowerToys configuration**
@@ -196,7 +198,8 @@ Phases run in order:
 
 ### MSYS2 development environment
 
-`msys2_setup.ps1` runs under `pwsh` and configures `C:\msys64`:
+`msys2_setup.ps1` runs under `pwsh`, falling back to `powershell.exe` when
+PowerShell 7 is not installed yet, and configures `C:\msys64`:
 
 - Removes stale `pacman` lock files, then installs and verifies the
   `mingw-w64-ucrt-x86_64-toolchain` (gcc, g++, gdb, make).
@@ -216,8 +219,9 @@ Phases run in order:
 - Links `%USERPROFILE%\.vimrc` into the MSYS2 home directory, falling back to a
   copy when symlinks are unavailable.
 - Logs to `%USERPROFILE%\scripts\msys2_setup.log`. When it runs from
-  `setup.ps1`, output is captured to
-  `%USERPROFILE%\scripts\msys2_setup_from_main.log` and removed on success.
+  `setup.ps1` it runs in the step's own window, so the same output is visible
+  there, and the last 20 lines of that log are echoed into the setup log when
+  the step fails.
 
 ### Home configuration and startup
 
@@ -225,11 +229,13 @@ Phases run in order:
   `%USERPROFILE%\.config\dotfiles_by_almostlight` when it is missing, and
   provides both the home configuration and the theme submodule. The clone falls
   back to HTTPS when the SSH attempt fails.
-- `komorebi.json`, `komorebi.bar.json`, `komorebi.bar.1.json`, `.wslconfig`,
-  `.config\whkdrc`, and `workspace-apps.json` are symlinked from `windows\home`
-  in that clone into `%USERPROFILE%`; the AutoHotkey scripts,
-  `windows-startup.ps1`, and `open-workspace-apps.ps1` come from
-  `windows\scripts`. Missing sources are logged as warnings and skipped.
+- `komorebi.json`, `komorebi.bar.json`, `.wslconfig`, `.config\whkdrc`, and
+  `workspace-apps.json` are symlinked from `windows\home` in that clone into
+  `%USERPROFILE%`; the AutoHotkey scripts, `windows-startup.ps1`,
+  `open-workspace-apps.ps1`, `komorebi-toggle-manage.ps1`, and
+  `keep_taskbar_hidden.ps1` come from `windows\scripts`. A second bar config for
+  a second monitor is picked up from `komorebi.bar.1.json` when that file
+  exists. Missing sources are logged as warnings and skipped.
   `.wslconfig` is read by WSL at startup, so a changed value needs
   `wsl --shutdown` before it takes effect.
 - The cross-platform layer in `common\home` is deployed first: every entry in
@@ -241,7 +247,12 @@ Phases run in order:
 - `scripts\windows-startup.ps1` is copied instead of linked: the copy staged by
   the elevated relaunch takes precedence over the repository copy, so local
   edits win.
-- `.vimrc` is symlinked to `%LOCALAPPDATA%\Microsoft VS Code\.vimrc`, and is
+- Anything a link replaces is moved to `%USERPROFILE%\.backup\<timestamp>\`
+  first, mirroring `deploy.sh`, so no existing file or directory is deleted. An
+  existing link is replaced in place, and a link that already points at the
+  repository is left alone, so repeated runs are cheap. When the link cannot be
+  created, the original is moved back and the step logs a warning.
+- `.vimrc` is symlinked to `%APPDATA%\Code\User\.vimrc`, and is
   downloaded from the dotfiles repository when it does not exist yet.
 - The home folder and `%USERPROFILE%\.config` are pinned to Quick Access, and
   shortcuts to the local and global Startup folders are created in
@@ -397,8 +408,16 @@ git -C "$env:USERPROFILE\.config\dotfiles_by_almostlight" pull
 
 Every Windows run writes `%USERPROFILE%\scripts\setup.<timestamp>.log` with
 timestamps and `INFO`/`WARN`/`ERROR`/`SUCCESS` levels. Background steps log to
-`setup.<timestamp>.<step>.log` beside it. The log is opened in Notepad when the
-run finishes:
+`setup.<timestamp>.<step>.log` beside it. The last line the main log always
+carries is `Setup finished: SUCCESS` or `Setup finished: FAILURE (exit code 1)`,
+so the outcome survives the window closing.
+
+The log is then opened for you. Because the setup runs elevated and the Windows
+11 Notepad is a packaged app, which a high-integrity process cannot activate, an
+editor that is not packaged (VS Code, when installed) is tried first while
+elevated; otherwise the file is handed to the shell so your own `.log`
+association applies. If neither starts, Explorer opens with the file selected.
+The path is always printed as well:
 
 ```powershell
 notepad "$env:USERPROFILE\scripts\setup.<timestamp>.log"
@@ -496,6 +515,11 @@ start PowerShell outside the MSYS2 environment and re-run.
   self-elevates unless `-WhatIf` is used.
 - A package that fails repeatedly is logged as a warning. Re-run the script to
   retry only what is still missing.
+- A background window that sits at a confirmation prompt is not answered for
+  you: the main flow waits for it, logs a heartbeat every five minutes, and
+  after 60 minutes fails the step and leaves the window open so you can see what
+  it was asking. Nothing is sent to the window, because an Enter key would accept
+  the default answer of whatever prompt it hit.
 
 ### Symbolic link errors
 

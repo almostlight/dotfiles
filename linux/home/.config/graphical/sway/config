@@ -75,7 +75,7 @@ set $screenshot sh -c 'grim - | tee ~/Pictures/Screenshots/scrn-$(date +"%Y-%m-%
 # set $screenclip slurp | grim -g - ~/Pictures/Screenshots/scrn-$(date +"%Y-%m-%d-%H-%M-%S").png
 set $screenclip sh -c 'slurp | grim -g - - | tee ~/Pictures/Screenshots/scrn-$(date +"%Y-%m-%d-%H-%M-%S").png | wl-copy'
 
-set $background ~/.config/sway/wallpaper
+set $background ~/.config/wallpaper
 
 # Float windows by default
 for_window [app_id="pavucontrol"] floating enable
@@ -297,6 +297,10 @@ mode --pango_markup "$mode_system" {
 set $ws1 1:
 set $ws2 2:
 set $ws3 3:
+set $ws4 4:
+set $ws5 5:
+set $ws6 6:
+set $ws7 7:
 set $ws8 8:
 set $ws9 9:
 set $ws10 10:
